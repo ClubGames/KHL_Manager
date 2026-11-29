@@ -524,7 +524,8 @@ test('a shot from his own end: not a lob that drops onto the net — a low slide
     console.log(`   ${mode}: ${JSON.stringify(res)}, highest ${peak.toFixed(2)} m`);
     assert.ok(peak < 0.5, 'low, not lobbed');
     assert.ok(!res.goal, 'no goal from his own end on a goalie in his net');
-    if (mode === 'net') assert.ok((res.miss ?? 0) >= 6, 'it often misses the net');
+    // (skating straight up the ice from off the middle: the puck goes where his stick sends it, not bent onto the net)
+    if (mode === 'net') assert.ok((res.miss ?? 0) >= 18, 'it mostly misses the net');
     else assert.ok(!res.save && !res.miss, 'aimed away from the net: a clear, not a shot');
   }
 });
