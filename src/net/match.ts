@@ -10,6 +10,7 @@ import { NO_PAD, PlayRink, type PadState, type PlayOut, type PlayRinkOptions, ty
 import { matchTeam } from './teamPack';
 import { packTick, unpackTick, type BlockInit, type MatchSettings, type MatchView, type NetMsg, type TeamPack } from './wire';
 import { penLength } from '../game/penalties';
+import { outroSpecOf } from '../components/matchOutro';
 
 /** Both clubs as this match knows them (the same on both devices). */
 export interface OnlineCtx {
@@ -199,15 +200,20 @@ export class HostMatch implements MatchSide {
       // the series into the books: its board, then the final
       const evs = this.sim.applyShootout(k.soAttempts);
       this.rink = null;
-      this.push({ phase: 'shootout', soEvents: evs, ready: [false, false], paused: null, away: [false, false] });
+      this.push({ phase: 'shootout', soEvents: evs, ready: [false, false], paused: null, away: [false, false], outro: this.outro() });
       return;
     }
     this.sim.endPlayed(k.clock);
     this.carry = this.sim.playedBox();
     this.timeouts = [k.timeoutLeft[0], k.timeoutLeft[1]];
     this.rink = null;
-    this.push({ phase: this.sim.status === 'done' ? 'final' : 'break', ready: [false, false], paused: null, away: [false, false] });
+    this.push({ phase: this.sim.status === 'done' ? 'final' : 'break', ready: [false, false], paused: null, away: [false, false], ...(this.sim.status === 'done' ? { outro: this.outro() } : {}) });
     // (the rink stays on the screen until the next one comes: the goal clips are cut from it)
+  }
+  /** The post-match show of a friendly between two players: the winners, the handshake line, the star of the match. */
+  private outro() {
+    const { home, away, players } = this.ctx;
+    return outroSpecOf(this.sim.result(), { home: home.id, away: away.id, teamOf: (id) => players[id]?.teamId });
   }
   next() { this.readyBy(this.ctx.mySide); }
   private readyBy(side: Side) {
