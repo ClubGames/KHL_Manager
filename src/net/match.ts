@@ -2,6 +2,7 @@
 // the guest's pads as they arrive), the statistical engine keeping the books exactly as in a career game. The
 // guest's device shows a copy (PlayRink.mirrorOf) fed with the host's frames 30 times a second, and sends its pad
 // back every frame. Periods, intermissions, overtime and the shootout follow the host; either player can pause.
+// The shootout is played on the ice too: each player takes his own team's attempts, the goalies are the AI.
 import type { GameEvent, Lineup, Player, Team } from '../types';
 import { GameSim, type BlockKind } from '../game/engine';
 import { endsSwitched } from '../game/rinkGeometry';
@@ -104,16 +105,21 @@ export class HostMatch implements MatchSide {
   begin() { if (this.begun) return; this.begun = true; this.startBlock(); }
   private startBlock() {
     const k = this.blockKind();
+    const s = this.sim;
     if (k === 'so') {
-      const evs = this.sim.simShootout();
-      this.push({ phase: 'shootout', soEvents: evs, ready: [false, false] });
+      // the shootout on the ice: the series, attempt after attempt (each player shoots for his own team)
+      const init: Omit<BlockInit, 'ids'> = { kind: 'so', flip: false, period: s.period + 1, score: [s.score[0], s.score[1]], goalies: [s.goalies[0] ?? s.team(0).lineup.starterG, s.goalies[1] ?? s.team(1).lineup.starterG], timeouts: [false, false], so: { order: s.soOrders() } };
+      this.openRink(init);
       return;
     }
-    const s = this.sim;
     s.beginPlayed(k);
     const start = s.sec;
     const box = this.carry ? ([this.carry[0].map(([id, end, coin]) => [id, end - start, coin]), this.carry[1].map(([id, end, coin]) => [id, end - start, coin])] as [[string, number, boolean?][], [string, number, boolean?][]]) : undefined;
     const init: Omit<BlockInit, 'ids'> = { kind: k, flip: endsSwitched(s.period), period: s.period, score: [s.score[0], s.score[1]], goalies: [s.goalies[0] ?? s.team(0).lineup.starterG, s.goalies[1] ?? s.team(1).lineup.starterG], box, timeouts: this.timeouts };
+    this.openRink(init);
+  }
+  /** The block's rink: built here, its copy on the guest's device, both pictures loading. */
+  private openRink(init: Omit<BlockInit, 'ids'>) {
     const rink = new PlayRink(rinkOptions(this.ctx, init, [this.ctx.mySide, this.guest]));
     const ids = rink.agentIds();
     this.index = new Map(ids.map((id, i) => [id, i]));
@@ -189,6 +195,13 @@ export class HostMatch implements MatchSide {
     const t = k.netTick(1, 1000);
     if (t) this.send({ t: 'tick', k: packTick(t, this.index), out: [...this.outs, ...out], sog: this.shots() });
     this.outs = [];
+    if (k.shootout) {
+      // the series into the books: its board, then the final
+      const evs = this.sim.applyShootout(k.soAttempts);
+      this.rink = null;
+      this.push({ phase: 'shootout', soEvents: evs, ready: [false, false], paused: null, away: [false, false] });
+      return;
+    }
     this.sim.endPlayed(k.clock);
     this.carry = this.sim.playedBox();
     this.timeouts = [k.timeoutLeft[0], k.timeoutLeft[1]];
@@ -218,7 +231,7 @@ export class HostMatch implements MatchSide {
   command(c: MatchCommand) { const t = this.commandBy(this.ctx.mySide, c); if (t) this.ev.toast(t); }
   private commandBy(side: Side, c: MatchCommand): string | null {
     const k = this.rink;
-    if (!k || this.view.phase !== 'playing') return null;
+    if (!k || this.view.phase !== 'playing' || k.shootout) return null;
     if (c === 'pull') { const on = !k.pulled[side]; k.setPulled(side, on); return on ? 'Вратарь уходит — шестой полевой' : 'Вратарь возвращается в ворота'; }
     if (c === 'change') { k.requestChange(side); return 'Смена звена'; }
     if (c === 'changeF') { k.requestChange(side, 'F'); return 'Смена звена нападения'; }
@@ -249,6 +262,7 @@ function rinkOptions(ctx: OnlineCtx, init: Omit<BlockInit, 'ids'>, humans: Side[
     home: ctx.home, away: ctx.away, players: ctx.players, lineups: ctx.lineups, userSide: humans[0], humans, kind: init.kind, flip: init.flip,
     periodMinutes: ctx.settings.periodMinutes, penaltyClock: ctx.settings.penaltyClock, difficulty: 'pro', autoSwitch: true,
     goalies: init.goalies, box: init.box, score: init.score, period: init.period, timeouts: init.timeouts,
+    ...(init.kind === 'so' && init.so ? { so: { order: init.so.order } } : {}),
   };
 }
 
@@ -299,6 +313,7 @@ export function outToast(o: PlayOut, mySide: Side, P: Record<string, Player>): {
   }
   if (o.type === 'penalty') return { text: `${o.kind === 'bench' ? 'Малый скамеечный штраф' : 'Удаление'}: ${P[o.player]?.name ?? ''} — ${o.reason}, ${o.kind ? penLength({ kind: o.kind, plus: o.plus }) : `${o.min} мин`}`, tone: 'pen', ms: 2600 };
   if (o.type === 'penaltyShot') return { text: `Штрафной бросок: ${P[o.shooter]?.name ?? ''} — ${o.goal ? 'гол!' : 'не реализован'}`, tone: o.goal ? 'goal' : 'info', ms: 2600 };
+  if (o.type === 'soAttempt') return { text: `${o.round}-й буллит: ${P[o.shooter]?.name ?? ''} — ${o.goal ? 'ГОЛ!' : 'не забил'} · серия ${o.so[0]}:${o.so[1]}`, tone: o.goal && o.side === mySide ? 'goal' : 'info', ms: 2600 };
   if (o.type === 'waived') return { text: o.text, tone: 'info', ms: 2600 };
   if (o.type === 'timeout') return { text: o.side === mySide ? 'Тайм-аут — тренер объясняет, игроки отдыхают' : 'Тайм-аут взял соперник', tone: 'info', ms: 2600 };
   if (o.type === 'icing') return { text: 'Проброс', tone: 'info', ms: 1600 };

@@ -199,6 +199,47 @@ await test('a host ↔ guest match: the guest sees the host\'s rink, skates his 
   assert.ok(toasts.includes('guest:Вратарь уходит — шестой полевой'), 'and was told so');
 });
 
+await test('the shootout online: played on the ice, each player shoots only for his own team (the goalies are the AI), the guest sees the series, both on the board, then the final', async () => {
+  const { host, guest, hctx, gctx, toasts } = await session();
+  // a tie after overtime
+  host.sim.status = 'so'; host.sim.period = 4; host.sim.score = [2, 2];
+  host.begin(); await sleep(20);
+  assert.ok(guest.rink?.mirror && guest.rink.shootout, 'the guest\'s copy is a shootout');
+  host.loaded(); guest.loaded(); await sleep(15);
+  assert.equal(host.view.phase, 'playing');
+  // both skate at the net they shoot at and shoot when close (the home side attacks +x: no flip in a shootout)
+  const pad = (side: 0 | 1, i: number): PadState => ({ ...NO_PAD, mx: side === 0 ? 1 : -1, shoot: i % 140 > 95 });
+  let i = 0, hostOwn = 0, guestOwn = 0, wrong = 0, guestSaw = 0;
+  while (host.rink && !host.rink.ended && i < 60 * 600) {
+    guest.pad(pad(gctx.mySide, i), i * 16.7);
+    host.advance(1 / 60, pad(hctx.mySide, i));
+    if (i % 4 === 0) await sleep(0);
+    const live = host.rink?.shootout?.live;
+    if (live) {
+      const h0 = host.rink!.hud(0), h1 = host.rink!.hud(1);
+      if (live.side === hctx.mySide) { if (h0.ctl === live.shooter) hostOwn++; if (h1.ctl) wrong++; }
+      else { if (h1.ctl === live.shooter) guestOwn++; if (h0.ctl) wrong++; }
+      if (guest.rink?.shootout?.live?.shooter === live.shooter) guestSaw++;
+    }
+    i++;
+  }
+  await sleep(40);
+  const att = host.view.soEvents.filter(e => e.type === 'so_goal' || e.type === 'so_miss');
+  console.log(`   ${att.length} attempts in ${(i / 60).toFixed(0)} s · series ${host.view.soEvents.find(e => e.type === 'period_end')?.so?.join(':')} · final ${host.view.score.join(':')}`);
+  assert.ok(hostOwn > 60 && guestOwn > 60, `each skates his own shooter (${hostOwn} / ${guestOwn})`);
+  assert.equal(wrong, 0, 'nobody controls a man in the other side\'s attempt');
+  assert.ok(guestSaw > 60, 'the guest\'s strip knows who is shooting');
+  assert.equal(host.view.phase, 'shootout'); assert.equal(guest.view.phase, 'shootout', 'the series\' board on both');
+  assert.ok(att.length >= 4, 'a series');
+  assert.equal(guest.rink!.soAttempts.length, att.length, 'the guest\'s copy has every attempt');
+  assert.equal(toasts.filter(t => t.startsWith('guest:') && t.includes('буллит')).length, att.length, 'a toast on the guest for every attempt');
+  assert.equal(Math.abs(host.view.score[0] - host.view.score[1]), 1, 'decided by one');
+  assert.equal(host.view.beyond, 'Б');
+  host.next(); guest.next(); await sleep(20);
+  assert.equal(host.view.phase, 'final'); assert.equal(guest.view.phase, 'final');
+  assert.deepEqual(guest.view.score, host.view.score);
+});
+
 await test('a quick tap on the guest\'s pad is not lost when two pads arrive in one host frame', async () => {
   const { host, guest } = await session(0);
   host.begin(); await sleep(5); host.loaded(); guest.loaded(); await sleep(5);

@@ -11,7 +11,7 @@ import { Button, Icon, TeamLogo } from '../ui';
 import { MatchSettings } from '../SettingsPanel';
 import { LiveRink } from '../RinkView';
 import { GoalReplay } from '../GoalReplay';
-import { ShootoutBoard } from '../Shootout';
+import { ShootoutBoard, ShootoutStrip } from '../Shootout';
 import type { FigureRequest } from '../replayCache';
 import { anyGamepad, bindKeys, CAPTURED, COMMAND_KEYS, detectDevice, emptyTouch, gamepadPad, mouseDown, mouseMove, mouseUp, newMouse, type Command, type MouseState, type TouchState } from '../playInput';
 import { Controls, framePad, GoalList, LineChip, Sheet, TouchControls, type GoalItem } from '../PlayMatch';
@@ -27,7 +27,7 @@ import { useSilenceMenuMusic } from '../sound/menuMusic';
  * intermissions and the final waiting for both players' «ready».
  */
 interface Toast { id: number; text: string; tone: 'goal' | 'pen' | 'info' }
-interface Hud extends PlayHud { to: { side: 0 | 1; left: number } | null; tol: boolean; line: string; show: boolean; men: [number, number]; boxed: [{ id: string; left: number }[], { id: string; left: number }[]]; delayed: 0 | 1 | null; pulled: boolean; clock: number; len: number; score: [number, number]; shots: [number, number] }
+interface Hud extends PlayHud { to: { side: 0 | 1; left: number } | null; tol: boolean; line: string; show: boolean; men: [number, number]; boxed: [{ id: string; left: number }[], { id: string; left: number }[]]; delayed: 0 | 1 | null; pulled: boolean; clock: number; len: number; score: [number, number]; shots: [number, number]; so: PlayRink['shootout'] }
 class Ticker { sec = 0; tau = 0; wait = false; hold = false; slow = false; shows = false; ui = false; }
 
 /** The guest's picture runs this far behind the newest frame (the next one is always there to interpolate to). */
@@ -190,7 +190,7 @@ export function OnlineMatch({ session, packs, onLobby, onLeave }: { session: Onl
       if (now - hudAt > 90) {
         hudAt = now;
         // the host's own seat is 0; the guest's copy reports the guest's seat whatever is asked
-        setHud({ ...rink.hud(0), to: rink.timeoutNow(), tol: rink.timeoutLeft[mySide], line: rink.lineOn(mySide), show: ticker.ui, men: rink.men(), boxed: rink.boxed(), delayed: rink.delayed, pulled: rink.pulled[mySide], clock: rink.clock, len: rink.len, score: [rink.score[0], rink.score[1]], shots: side.shots() });
+        setHud({ ...rink.hud(0), to: rink.timeoutNow(), tol: rink.timeoutLeft[mySide], line: rink.lineOn(mySide), show: ticker.ui, men: rink.men(), boxed: rink.boxed(), delayed: rink.delayed, pulled: rink.pulled[mySide], clock: rink.clock, len: rink.len, score: [rink.score[0], rink.score[1]], shots: side.shots(), so: rink.shootout });
       }
       raf = requestAnimationFrame(loop);
     };
@@ -222,6 +222,12 @@ export function OnlineMatch({ session, packs, onLobby, onLeave }: { session: Onl
 
   return (
     <div ref={root} className="fixed inset-0 z-30 bg-bg text-text flex flex-col select-none overflow-hidden" data-play-match data-online-match={role} data-phase={view.phase} style={{ touchAction: 'none' }}>
+      {/* The shootout: the series so far, who is up */}
+      {playing && hud?.so && rink && (
+        <ShootoutStrip attempts={rink.soAttempts} next={hud.so.live ?? hud.so.next} home={H} away={A} players={P} userIdx={mySide}
+          className="absolute left-1/2 -translate-x-1/2 top-[calc(env(safe-area-inset-top)+3.4rem)] z-20 pointer-events-none" />
+      )}
+
       {/* Scoreboard */}
       <header className="flex items-center gap-2 px-2 sm:px-3 py-1.5 border-b border-line bg-panel/95 pt-[max(.375rem,env(safe-area-inset-top))] pl-[max(.5rem,env(safe-area-inset-left))] pr-[max(.5rem,env(safe-area-inset-right))]">
         <div className="flex items-center gap-1.5 min-w-0 flex-1">
@@ -231,7 +237,7 @@ export function OnlineMatch({ session, packs, onLobby, onLeave }: { session: Onl
         <div className="flex flex-col items-center leading-none" data-play-score={`${score[0]}:${score[1]}`}>
           <span className="font-display text-2xl tabular">{score[0]} : {score[1]}</span>
           <span className="text-[10px] text-muted mt-0.5 tabular">
-            {playing && hud ? <>{periodName(view.period)} · <b className="text-text" data-play-clock>{fmtClock(Math.max(0, Math.ceil(hud.len - hud.clock)))}</b> · бр. {shots[0]}–{shots[1]}</> : view.phase === 'final' ? 'Матч окончен' : view.phase === 'shootout' ? 'Буллиты' : periodName(view.period)}
+            {playing && hud?.so ? <span data-play-so>Буллиты · серия <b className="text-text tabular">{hud.so.so[0]}:{hud.so.so[1]}</b></span> : playing && hud ? <>{periodName(view.period)} · <b className="text-text" data-play-clock>{fmtClock(Math.max(0, Math.ceil(hud.len - hud.clock)))}</b> · бр. {shots[0]}–{shots[1]}</> : view.phase === 'final' ? 'Матч окончен' : view.phase === 'shootout' ? 'Буллиты' : periodName(view.period)}
           </span>
         </div>
         <div className="flex items-center gap-1.5 min-w-0 flex-1 justify-end">
@@ -304,7 +310,7 @@ export function OnlineMatch({ session, packs, onLobby, onLeave }: { session: Onl
           ))}
         </div>
 
-        {playing && !touchUI && (
+        {playing && !touchUI && !hud?.so && (
           <div className="absolute right-2 bottom-2 flex gap-1.5 z-10">
             <Button size="sm" onClick={() => command('change')} data-play-change>Смена звена <kbd className="opacity-60">{bindKeys('change')}</kbd></Button>
             <Button size="sm" variant={hud?.pulled ? 'primary' : 'secondary'} onClick={() => command('pull')} data-play-pull>{hud?.pulled ? 'Вернуть вратаря' : 'Снять вратаря'} <kbd className="opacity-60">{bindKeys('pull')}</kbd></Button>
@@ -322,7 +328,7 @@ export function OnlineMatch({ session, packs, onLobby, onLeave }: { session: Onl
             {hud.to.side === mySide && <Button size="sm" onClick={() => command('timeout')} data-play-timeout-skip>Продолжить игру</Button>}
           </div>
         )}
-        {playing && touchUI && !paused && !hud?.to && !hud?.show && <TouchControls touch={touch} labels={hud?.labels ?? { shoot: 'Бросок', pass: 'Пас', deke: 'Финт' }} onCommand={command} pulled={!!hud?.pulled} faceoff={!!hud?.faceoff} context={hud?.context ?? 'carry'} timeout={!!hud?.tol && !hud?.to} />}
+        {playing && touchUI && !paused && !hud?.to && !hud?.show && <TouchControls touch={touch} labels={hud?.labels ?? { shoot: 'Бросок', pass: 'Пас', deke: 'Финт' }} onCommand={command} pulled={!!hud?.pulled} faceoff={!!hud?.faceoff} context={hud?.context ?? 'carry'} timeout={!!hud?.tol && !hud?.to} calls={!hud?.so} />}
       </main>
 
       {view.phase === 'loading' && (
