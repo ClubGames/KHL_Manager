@@ -443,6 +443,9 @@ export function LiveScene3D(props: Props) {
       let lastMomentClock = -Infinity, stopSeen = NaN, stopChecked = false;
       // the faceoff camera at every stoppage: when this stoppage began (match s) and the last one it was shown for
       let foStop = NaN, foShown = NaN;
+      // the match time the faceoff camera last saw: while it is held (the pause menu) the camera's own clock waits too —
+      // it used to run on, drop the camera after 20 s and leave the play camera over a faceoff still to come
+      let foTau = NaN, foNow = NaN, foSince = NaN;
       const tvFocus = { x: 0, z: 0, init: false };
       const startReplay = () => { tickerRef.current.hold = true; tickerRef.current.slow = false; lastAngle = ''; tvFocus.init = false; forget(); };
       const endTv = () => { tv = null; tickerRef.current.hold = false; tickerRef.current.slow = false; showUi(null); forget(); foWanted = 0; };
@@ -655,6 +658,10 @@ export function LiveScene3D(props: Props) {
           const fl = ai.frameAt(liveTau);
           if (!fl.stopped) foStop = NaN;
           else if (Number.isNaN(foStop)) foStop = liveTau;
+          // (a frame or two with the same time is only the two loops out of step: held means held for a moment)
+          if (liveTau !== foTau) foSince = now;
+          else if (foCam && now - foSince > 120 && !Number.isNaN(foNow)) { const held = now - foNow; foCam.t0 += held; if (!Number.isNaN(foCam.playAt)) foCam.playAt += held; }
+          foTau = liveTau; foNow = now;
           if (outro) foCam = null;
           else if (foWanted >= 0 && !tv && !intro) {
             foCam = fl.stopped && fl.dot ? { t0: now - foWanted * FACEOFF_CAM.descend * 1000, dot: toWorld(fl.dot), playAt: NaN } : null;
