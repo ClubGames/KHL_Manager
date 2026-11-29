@@ -18,7 +18,6 @@ let muted = false;
 /** Volume of each crowd setting (the crowd bus). */
 const CROWD_GAIN: Record<Settings['soundCrowd'], number> = { off: 0, quiet: .45, normal: .8, loud: 1.15 };
 /** Volume of the menu music settings (the menu bus). */
-const MENU_GAIN: Record<Settings['menuMusic'], number> = { off: 0, quiet: .32, normal: .6 };
 
 function makeNoise(ctx: BaseAudioContext, seconds: number, pink: boolean): AudioBuffer {
   const n = Math.floor(ctx.sampleRate * seconds), buf = ctx.createBuffer(1, n, ctx.sampleRate), d = buf.getChannelData(0);
@@ -98,15 +97,21 @@ function create(): Engine | null {
   }
 }
 
+/** The master gain of a volume slider's position (0…1): a power curve, so that its steps sound even. */
+export const masterGain = (v: number) => .9 * Math.pow(Math.min(1, Math.max(0, v)), 1.6);
+/** The menu music's gain of its slider (0…1): the same curve; the default .6 plays as the old «Обычно» did. */
+export const menuGain = (v: number) => (v <= 0 ? 0 : 1.36 * Math.pow(Math.min(1, v), 1.6));
+
 function applySettings(s: Settings) {
   if (!engine) return;
   const { ctx, master, bus } = engine;
   const t = ctx.currentTime;
-  master.gain.setTargetAtTime(s.sound && !muted ? s.soundVolume * .9 : 0, t, .05);
+  // (the ear hears loudness as a power of the gain: the slider's middle sounds like half as loud, not like nothing)
+  master.gain.setTargetAtTime(s.sound && !muted ? masterGain(s.soundVolume) : 0, t, .05);
   bus.sfx.gain.setTargetAtTime(1, t, .05);
   bus.crowd.gain.setTargetAtTime(CROWD_GAIN[s.soundCrowd], t, .1);
   bus.music.gain.setTargetAtTime(s.soundOrgan ? .38 : 0, t, .1);
-  bus.menu.gain.setTargetAtTime(MENU_GAIN[s.menuMusic], t, .15);
+  bus.menu.gain.setTargetAtTime(menuGain(s.musicVolume), t, .15);
   bus.ui.gain.setTargetAtTime(s.uiSounds ? .55 : 0, t, .05);
 }
 

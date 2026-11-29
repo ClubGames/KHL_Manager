@@ -212,3 +212,9 @@ html.pad-nav :focus {
   outline-offset: 2px;
   box-shadow: 0 0 0 6px rgba(46, 230, 255, 0.25);
 }
+
+/* the volume sliders of the settings (SettingsPanel → Slider): a thin filled track, a round thumb */
+input[data-slider]::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 18px; height: 18px; border-radius: 9999px; background: var(--color-ice); border: 3px solid var(--color-bg); box-shadow: 0 0 0 1px var(--color-ice); }
+input[data-slider]::-moz-range-thumb { width: 14px; height: 14px; border-radius: 9999px; background: var(--color-ice); border: 3px solid var(--color-bg); box-shadow: 0 0 0 1px var(--color-ice); }
+input[data-slider]:focus-visible { outline: 2px solid var(--color-ice); outline-offset: 4px; }
+input[data-slider]:disabled::-webkit-slider-thumb { background: var(--color-muted); box-shadow: 0 0 0 1px var(--color-muted); }

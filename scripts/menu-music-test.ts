@@ -3,6 +3,7 @@
 // settings of the menu music and the interface clicks.
 // Run: npx tsx scripts/menu-music-test.ts
 import assert from 'node:assert/strict';
+import { masterGain, menuGain } from '../src/components/sound/engine';
 import { barInfo, BPM, menuScore, STEP, type MusicEvent } from '../src/components/sound/menuMusic';
 import { defaultSettings, sanitizeSettings } from '../src/game/settings';
 
@@ -41,12 +42,34 @@ test('the notes stay in range: bass low, bell and arpeggio up, the melody resolv
   assert.equal((last[0] as { note: number }).note % 12, 0, 'the chorus ends on C');
 });
 
-test('the settings: menu music normal and the clicks on by default, junk falls back', () => {
-  assert.equal(defaultSettings().menuMusic, 'normal');
-  assert.equal(defaultSettings().uiSounds, true);
-  assert.equal(sanitizeSettings({ menuMusic: 'loud', uiSounds: 'yes' }).menuMusic, 'normal');
+test('the settings: the volume sliders (5% steps), the music at 60% and the clicks on by default, junk falls back, old saves keep their music', () => {
+  const d = defaultSettings();
+  assert.equal(d.musicVolume, 0.6);
+  assert.equal(d.soundVolume, 0.8);
+  assert.equal(d.uiSounds, true);
+  assert.equal(sanitizeSettings({ musicVolume: 'loud', uiSounds: 'yes' }).musicVolume, 0.6);
+  assert.equal(sanitizeSettings({ musicVolume: 0.43, soundVolume: 0.27 }).musicVolume, 0.45, 'to the nearest 5%');
+  assert.equal(sanitizeSettings({ soundVolume: 0.27 }).soundVolume, 0.25);
+  assert.equal(sanitizeSettings({ soundVolume: 7 }).soundVolume, 1, 'clamped');
+  assert.equal(sanitizeSettings({ soundVolume: -1 }).soundVolume, 0);
+  assert.equal(sanitizeSettings({ soundVolume: NaN }).soundVolume, d.soundVolume);
   assert.equal(sanitizeSettings({ menuMusic: 'off', uiSounds: false }).uiSounds, false);
-  assert.equal(sanitizeSettings({ menuMusic: 'quiet' }).menuMusic, 'quiet');
+  // an older save's «Выкл / Тихо / Обычно»
+  assert.equal(sanitizeSettings({ menuMusic: 'off' }).musicVolume, 0);
+  assert.equal(sanitizeSettings({ menuMusic: 'quiet' }).musicVolume, 0.35);
+  assert.equal(sanitizeSettings({ menuMusic: 'normal' }).musicVolume, 0.6);
+  assert.equal(sanitizeSettings({ menuMusic: 'off', musicVolume: 0.8 }).musicVolume, 0.8, 'the slider wins');
+  assert.equal(sanitizeSettings({ soundVolume: 0.75 }).soundVolume, 0.75, 'an older save\'s step is a slider position');
+});
+
+test('the gain curves: silent at 0, rising evenly, the default music as loud as the old «Обычно»', () => {
+  assert.equal(masterGain(0), 0);
+  assert.ok(Math.abs(masterGain(1) - 0.9) < 1e-9);
+  assert.equal(menuGain(0), 0);
+  assert.ok(Math.abs(menuGain(0.6) - 0.6) < 0.01, `menu music at 60%: ${menuGain(0.6).toFixed(3)}`);
+  for (let v = 0.05; v < 1; v += 0.05) assert.ok(masterGain(v + 0.05) > masterGain(v) && menuGain(v + 0.05) > menuGain(v), 'every step louder');
+  // (a power curve: the slider's middle is well under half the gain — it sounds like half as loud)
+  assert.ok(masterGain(0.5) < 0.45 * masterGain(1));
 });
 
 console.log(`\n${pass} menu music tests passed`);

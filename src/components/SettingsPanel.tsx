@@ -6,6 +6,7 @@ import { CAMERAS, LIVE_CAMERAS } from './replayCameras';
 import { Button } from './ui';
 import { defaultSettings, REPLAY_SPEEDS, resetSettings, setSettings, useSettings, type Settings } from '../game/settings';
 import { cn } from '../utils/cn';
+import { playClick } from './sound/uiClicks';
 
 /** The tabs of the window (a search looks through all of them). */
 export type SettingsTab = 'match' | 'play' | 'controls' | 'replays' | 'sound' | 'other';
@@ -114,6 +115,24 @@ function Choice<V extends string | number>({ id, value, options, onChange, disab
           {text}
         </button>
       ))}
+    </div>
+  );
+}
+
+/**
+ * A volume slider (0…100% in steps of 5): the sound follows as it moves; a soft tick where it is let go (at the
+ * new level — the menu music is heard by itself). `off` — the word at zero.
+ */
+function Slider({ id, value, onChange, disabled, off, tick = true }: { id: keyof Settings; value: number; onChange: (v: number) => void; disabled?: boolean; off?: string; tick?: boolean }) {
+  const pct = Math.round(value * 100);
+  const done = () => { if (tick) playClick('tab'); };
+  return (
+    <div className="flex items-center gap-2.5 w-[min(17rem,72vw)]" data-setting={id}>
+      <input type="range" min={0} max={100} step={5} value={pct} disabled={disabled} aria-label={`${id}: ${pct}%`}
+        onChange={(e) => onChange(Number(e.target.value) / 100)} onPointerUp={done} onKeyUp={done}
+        className="flex-1 min-w-0 h-1.5 accent-ice cursor-pointer disabled:cursor-default"
+        style={{ background: `linear-gradient(to right, var(--color-ice) ${pct}%, var(--color-line) ${pct}%)`, borderRadius: 9999, appearance: 'none', WebkitAppearance: 'none' }} data-slider />
+      <span className="w-11 text-right text-xs tabular text-muted" data-slider-value>{pct === 0 && off ? off : `${pct}%`}</span>
     </div>
   );
 }
@@ -316,13 +335,13 @@ export function SettingsPanel({ onClose, scope = 'all', closeLabel = 'Готов
           <Toggle id="sound" value={s.sound} onChange={(v) => set({ sound: v })} />
         </Row>
         <Row k="soundVolume" label="Громкость" disabled={!s.sound}>
-          <Choice id="soundVolume" value={s.soundVolume} onChange={(v) => set({ soundVolume: v })} options={[[.25, '25%'], [.5, '50%'], [.75, '75%'], [1, '100%']]} disabled={!s.sound} />
+          <Slider id="soundVolume" value={s.soundVolume} onChange={(v) => set({ soundVolume: v })} disabled={!s.sound} off="Тихо" />
         </Row>
         <Row k="soundCrowd" label="Болельщики" hint="Гул трибун, который нарастает у ворот соперника, рёв после гола хозяев, «у-у-у» после штанги, аплодисменты." disabled={!s.sound}>
           <Choice id="soundCrowd" value={s.soundCrowd} onChange={(v) => set({ soundCrowd: v })} options={[['off', 'Выкл'], ['quiet', 'Тихо'], ['normal', 'Обычно'], ['loud', 'Громко']]} disabled={!s.sound} />
         </Row>
-        <Row k="menuMusic" label="Музыка в меню" hint="Спокойная музыка, написанная для игры (синтезатор, без чужих записей). Играет в меню и на экранах клуба, в матчах затихает." disabled={!s.sound}>
-          <Choice id="menuMusic" value={s.menuMusic} onChange={(v) => set({ menuMusic: v })} options={[['off', 'Выкл'], ['quiet', 'Тихо'], ['normal', 'Обычно']]} disabled={!s.sound} />
+        <Row k="musicVolume" label="Музыка в меню" hint="Спокойная музыка, написанная для игры (синтезатор, без чужих записей). Играет в меню и на экранах клуба, в матчах затихает." disabled={!s.sound}>
+          <Slider id="musicVolume" value={s.musicVolume} onChange={(v) => set({ musicVolume: v })} disabled={!s.sound} off="Выкл" tick={false} />
         </Row>
         <Row k="uiSounds" label="Звуки кнопок" hint="Мягкие щелчки кнопок, вкладок и переключателей интерфейса. Кнопки управления в матче не щёлкают." disabled={!s.sound}>
           <Toggle id="uiSounds" value={s.uiSounds} onChange={(v) => set({ uiSounds: v })} disabled={!s.sound} />
@@ -367,7 +386,7 @@ const TAB_KEYS: Record<SettingsTab, (keyof Settings)[]> = {
   play: ['playPeriod', 'playDifficulty', 'playPenaltyClock', 'playAutoSwitch', 'playTouch'],
   controls: ['controls'],
   replays: ['replay3d', 'autoReplay', 'replayQuality', 'replayCamera', 'replaySpeed', 'replayPrewarm', 'videoHeight', 'videoFps', 'videoQuality', 'videoSlowmo', 'videoGraphics'],
-  sound: ['sound', 'soundVolume', 'menuMusic', 'uiSounds', 'soundCrowd', 'soundOrgan'],
+  sound: ['sound', 'soundVolume', 'musicVolume', 'uiSounds', 'soundCrowd', 'soundOrgan'],
   other: ['simOpenReport', 'simConfirm'],
 };
 
