@@ -3129,6 +3129,15 @@ export class PlayRink {
     // aimed point on the goal mouth: the manager's man where he aims (the marker on the net shows it), the AI the open side
     const spot = this.aimSpot(a, power, aim, gl, false, kind === 'slap');
     let ty = spot.ty, th = long ? 0.02 : spot.th;
+    // a long one from the manager's man goes where his stick sends it (where he skates with the stick left alone):
+    // it used to bend onto the net from anywhere within ~30° of it. Only the mouse on the net aims at the net.
+    const zs0 = this.seatOf(a);
+    if (long && a.manual && zs0 && !zs0.aimPt) {
+      const sp = Math.hypot(a.vx, a.vy);
+      const v = aim && Math.hypot(aim.x, aim.y) > 0.35 ? aim : sp > 1 ? { x: a.vx / sp, y: a.vy / sp } : { x: Math.cos(a.fa), y: Math.sin(a.fa) };
+      const tip = loc(s, { x: a.x + v.x, y: a.y + v.y }), dx = tip.x - me.x, dy = tip.y - me.y;
+      if (dx > 0.05) ty = clamp(me.y + (dy / dx) * (OPP_GOAL - me.x), 0.8, W - 0.8);
+    }
     // aim error: a weak shooter, a hard slapper, skating fast, a man on him, the distance (an angle, really: from
     // past the blue line it grows faster than the distance — a shot from his own end rarely even finds the net)
     const pressure = Math.min(9, ...this.skaters(o, false).map(x => dist(x, a)));
