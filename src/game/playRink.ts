@@ -4,7 +4,7 @@ import type { FoulMove, Key, LiveFrame, ReplayClip, Track } from './rinkPlayback
 import { FOUL_MOVE_DUR, foulMove } from './rinkPlayback';
 import { steer } from './skating';
 import type { RinkPlay, PlayKind } from './rinkAI';
-import { BOARDS_H, FACEOFF_SPOTS, RINK, glassTop, inBenchFront } from './rinkGeometry';
+import { BOARDS_H, FACEOFF_SPOTS, RINK, glassTop, inBenchFront, inTrapezoid } from './rinkGeometry';
 import { goalieSavePct } from './ratings';
 import { boardsSide, foPlaces, foSpot, type FoPlace } from './faceoffFormation';
 import { EJECT_END, ejects, penLength, SHORT_MIN, type PenaltyCall, type PenKind } from './penalties';
@@ -99,7 +99,9 @@ export type PenaltyClock = 'period' | 'real' | 2 | 4;
 export type CelebKind = 'cel1' | 'cel2' | 'cel3' | 'cel4' | 'celStick' | 'celKnee' | 'celPump' | 'celStickPump' | 'celKneePump';
 /** The moves the 3D figures act out: dekes, checks, a stick lift, a stretch, a push, the fouls; a kick of the puck, a dive
  *  to block, a fight; the goalie's freeze (the puck caught in the glove / covered under him); the goal celebrations. */
-export type MoveKind = DekeKind | CheckKind | 'lift' | 'reach' | 'push' | FoulMove | 'kick' | 'dive' | 'fight' | 'glove' | 'cover' | CelebKind;
+export type MoveKind = DekeKind | CheckKind | 'lift' | 'reach' | 'push' | FoulMove | 'kick' | 'dive' | 'fight' | GoalieHold | 'gjump' | 'gdown' | 'gplay' | CelebKind;
+/** The goalie's freeze: caught in the glove, covered under the glove and pads, pressed to his chest sitting back, lying on it. */
+export type GoalieHold = 'glove' | 'cover' | 'clutch' | 'lie';
 /**
  * A held stance the 3D figure shows: down to block a shot, the stick cocked for a one-timer, tapping the stick for
  * a pass, the defensive «vision» stance (skating backwards facing the puck, stick out in front), a hustle burst.
@@ -206,7 +208,7 @@ const PS_CAL = 5.0;
 const PEN_REASON = {
   trip: 'подножка', hook: 'задержка клюшкой', interference: 'атака игрока, не владеющего шайбой', charge: 'атака с разбега', board: 'толчок на борт', slash: 'удар клюшкой',
   hold: 'задержка соперника', high: 'игра высоко поднятой клюшкой', goalie: 'помеха вратарю', elbow: 'удар локтем', head: 'атака в голову или шею', behind: 'атака сзади',
-  knee: 'удар коленом', rough: 'грубость', bench: 'нарушение численного состава', delay: 'выброс шайбы за пределы площадки',
+  knee: 'удар коленом', rough: 'грубость', bench: 'нарушение численного состава', delay: 'выброс шайбы за пределы площадки', gkDelay: 'задержка игры',
   fight: 'драка', dive: 'симуляция', unsport: 'неспортивное поведение',
 } as const;
 
@@ -230,6 +232,10 @@ const PST = { away: 1, place: 2, skate: 3, set: 4 } as const;
 const PS_STAGE = ['away', 'place', 'skate', 'set'] as const;
 /** The goalie brings a stopped puck into his hold (the glove to the chest, the glove down over it) in this long (s). */
 const HOLD_IN = 0.35;
+/** …the time each freeze takes to get the puck in: covering it reaches out with the glove and pulls it under him */
+const holdIn = (k: GoalieHold) => (k === 'cover' ? 0.55 : k === 'lie' ? 0.45 : k === 'clutch' ? 0.4 : HOLD_IN);
+/** The goalie's jump out at a loose puck: the launch (s); down on the ice after it, getting back up (s). */
+const GK_JUMP = 0.38, GK_DOWN = 0.8;
 /** A shot from farther than this from the net (m: past the attacking blue line and a bit) is a long one — see shoot. */
 const LONG_SHOT = 26;
 /** A pass leads a skating receiver by at most this much of his skating (s): he does not keep a straight line for longer. */
@@ -351,6 +357,13 @@ interface Sk {
   kickRecv?: number;
   /** laid out in a dive to block (L1 + R1) until this moment: a wide body on the ice */
   diveUntil?: number;
+  /** the goalie out of his crease: skating out to a puck behind his net, stopping it there for his team (and playing
+   *  it on), a jump out at a loose puck in front of the crease and the moment down on the ice after it */
+  gk?: { k: 'fetch'; t0: number } | { k: 'have'; t0: number; until: number } | { k: 'jump'; t0: number; from: V2; to: V2 } | { k: 'down'; t0: number; until: number };
+  /** no new play out of the crease before this */
+  gkCool?: number;
+  /** since when a chance to jump out has been there (his reaction) */
+  jumpSeen?: number;
   /** the next pass of the stick swept across the ice in front of him while he is laid out in a dive */
   diveSweepAt?: number; diveSweepDir?: 1 | -1;
   /** serving a coincidental major (a fight): his team plays at full strength meanwhile, back to the bench after it */
@@ -503,7 +516,7 @@ export class PlayRink {
   private pending: Pending[] = [];
   /** the goalie's freeze: the puck caught in his glove or covered under him until the faceoff */
   /** the goalie's frozen puck: in the glove or covered, from where he stopped it (`from`) to his hold over a moment */
-  private held: { g: Sk; kind: 'glove' | 'cover'; t0: number; from?: { x: number; y: number; h: number } } | null = null;
+  private held: { g: Sk; kind: GoalieHold; t0: number; from?: { x: number; y: number; h: number }; at?: V2 } | null = null;
   /** a fight under way (at a stoppage): the two of them, since when, who wins it, the loser already down */
   private fightOn: { a: Sk; b: Sk; t0: number; win: Sk; down: boolean } | null = null;
   /** a penalty shot (a breakaway fouled from behind): awarded at the whistle, taken alone against the goalie */
@@ -1104,8 +1117,10 @@ export class PlayRink {
     return { kind: pen.min === 4 ? 'double' : pen.reason === PEN_REASON.bench ? 'bench' : 'minor', reason: pen.reason, ...(pen.plus ? { plus: pen.plus } : {}) };
   }
   private assess(pen: Pending, coin = false) {
-    const a = pen.player;
-    if (a.on !== 'ice') return;
+    // a goalie never goes to the box: a skater who was on the ice serves his minor (the penalty is still his)
+    const g = pen.player.goalie ? pen.player : null;
+    const a = g ? this.skaters(g.side, false).filter(x => x.on === 'ice' && !x.coin).sort((u, v) => (u.kindD ? 1 : 0) - (v.kindD ? 1 : 0))[0] : pen.player;
+    if (!a || a.on !== 'ice') return;
     // a foul from behind on a breakaway: a penalty shot instead of the minor (if the man fouled can still take it)
     if (pen.ps && !coin && pen.ps.on === 'ice' && !pen.ps.ejected) { this.awardPenaltyShot(pen); return; }
     const call = coin ? { kind: 'major' as const, reason: pen.reason } : this.callOf(pen);
@@ -1125,9 +1140,9 @@ export class PlayRink {
     // through it to the dressing room while a teammate takes his seat for the minutes his team plays short
     a.boxGo = true; a.stun = 0; a.fall = 0;
     if (this.puck.carrier === a) this.puck.carrier = null;
-    this.out.push({ type: 'penalty', side: pen.side, player: a.id, min: short || (call.kind === 'misconduct' ? 10 : 20), reason: pen.reason, kind: call.kind, ...(call.plus ? { plus: call.plus } : {}) });
+    this.out.push({ type: 'penalty', side: pen.side, player: (g ?? a).id, min: short || (call.kind === 'misconduct' ? 10 : 20), reason: pen.reason, kind: call.kind, ...(call.plus ? { plus: call.plus } : {}) });
     const len = penLength(call);
-    this.play('penalty', pen.side, `Удаление: ${a.name} — ${pen.reason}${call.kind === 'bench' ? ' (малый скамеечный)' : ''}, ${len}${out ? ' — до конца матча' : ''}`, a);
+    this.play('penalty', pen.side, `Удаление: ${(g ?? a).name} — ${pen.reason}${call.kind === 'bench' ? ' (малый скамеечный)' : ''}, ${len}${out ? ' — до конца матча' : ''}${g ? ` (отбывает ${a.name})` : ''}`, a);
     if (short) { this.ppIdx[(1 - pen.side) as Side] = 0; this.ppIdx[pen.side] = 0; }
     for (const z of this.seats()) if (z.ctl === a.id) z.ctl = null;
   }
@@ -1558,10 +1573,15 @@ export class PlayRink {
   /** The goalie holds the frozen puck: in his glove at the chest, or covered on the ice under his glove / pads. */
   private holdPuck() {
     const h = this.held!, g = h.g, p = this.puck;
-    const lat = h.kind === 'glove' ? 0.28 * g.hand : 0.04, fwd = h.kind === 'glove' ? 0.28 : 0.42;
-    const x = g.x + Math.cos(g.fa) * fwd - Math.sin(g.fa) * lat, y = g.y + Math.sin(g.fa) * fwd + Math.cos(g.fa) * lat, hh = h.kind === 'glove' ? 1.0 : 0.02;
-    // from where he stopped it into the hold (the 3D figure's glove takes the same moment: HOLD_IN)
-    const u = h.from ? smooth01((this.tau - h.t0) / HOLD_IN) : 1, f = h.from ?? { x, y, h: hh };
+    // the glove at his chest; covered in front of his pads; pressed to his chest; under him lying on it
+    const lat = h.kind === 'glove' ? 0.28 * g.hand : h.kind === 'clutch' ? 0.04 * g.hand : h.kind === 'lie' ? 0 : 0.04;
+    const fwd = h.kind === 'glove' ? 0.28 : h.kind === 'clutch' ? 0.26 : h.kind === 'lie' ? 0.35 : 0.42;
+    const x = g.x + Math.cos(g.fa) * fwd - Math.sin(g.fa) * lat, y = g.y + Math.sin(g.fa) * fwd + Math.cos(g.fa) * lat;
+    const hh = h.kind === 'glove' ? 1.0 : h.kind === 'clutch' ? 0.62 : 0.02;
+    // from where he stopped it into the hold (the 3D figure's glove takes the same moment: holdIn)
+    // (where he stopped it goes along with him as he slides on: `at`, where he was then)
+    h.at ??= { x: g.x, y: g.y };
+    const u = h.from ? smooth01((this.tau - h.t0) / holdIn(h.kind)) : 1, f = h.from ? { x: h.from.x + g.x - h.at.x, y: h.from.y + g.y - h.at.y, h: h.from.h } : { x, y, h: hh };
     p.x = f.x + (x - f.x) * u; p.y = f.y + (y - f.y) * u; p.h = f.h + (hh - f.h) * u; p.vx = 0; p.vy = 0; p.vh = 0;
   }
   /** A dead puck (after the whistle) slides on, off the boards and the cages, until it stops — no rules apply to it. */
@@ -2945,9 +2965,40 @@ export class PlayRink {
   }
 
   /* ---------------- goalies ---------------- */
+  /** The goalie's target for this step — round his own net, not through it, when it lies on the other side. */
   private goalieTarget(g: Sk) {
+    this.goalieAim(g);
+    const w = this.roundNet(g.side, g, { x: g.tx, y: g.ty });
+    if (w) { g.tx = w.x; g.ty = w.y; }
+  }
+  /** Where to skate first on the way from `from` to `to` so as to go round side s's net (by the post nearer the way):
+   *  null when the straight line is clear of it. */
+  private roundNet(s: Side, from: V2, to: V2, m = 0.42): V2 | null {
+    const F = loc(s, from), T = loc(s, to);
+    if (F.x > GOAL && T.x > GOAL) return null; // both in front of it: the net is not in the way
+    const box = { x0: GOAL - NET_DEPTH - m, x1: GOAL + 0.1, y0: MID - NET_HALF - m, y1: MID + NET_HALF + m };
+    const hits = (a: V2, b: V2) => {
+      let t0 = 0, t1 = 1; const dx = b.x - a.x, dy = b.y - a.y;
+      for (const [q, d, lo, hi] of [[a.x, dx, box.x0, box.x1], [a.y, dy, box.y0, box.y1]] as const) {
+        if (Math.abs(d) < 1e-9) { if (q < lo || q > hi) return false; continue; }
+        let u = (lo - q) / d, v = (hi - q) / d; if (u > v) [u, v] = [v, u];
+        t0 = Math.max(t0, u); t1 = Math.min(t1, v); if (t0 > t1) return false;
+      }
+      return t1 - t0 > 1e-6;
+    };
+    if (!hits(F, T)) return null;
+    // the side: where he is already beside the net, else where he is going, else the nearer
+    const by = Math.abs(F.y - MID) > NET_HALF ? F.y : Math.abs(T.y - MID) > 0.3 ? T.y : F.y;
+    const side = by < MID ? -1 : 1, w = MID + side * (NET_HALF + m + 0.12);
+    const front = { x: GOAL + 0.3, y: w }, back = { x: GOAL - NET_DEPTH - m - 0.12, y: w };
+    // to the corner at the end of the net he is going to when he can skate straight there, else first the other one
+    const [there, other] = T.x < GOAL - NET_DEPTH / 2 ? [back, front] : [front, back];
+    return loc(s, hits(F, there) ? other : there);
+  }
+  private goalieAim(g: Sk) {
     g.manual = false;
     if (g.leaving) { g.tx = this.bench[g.side].x; g.ty = this.bench[g.side].y + 0.5; g.urg = 1; return; }
+    if (this.goalieAct(g)) return;
     const s = g.side, p = this.puck, P = loc(s, p);
     let t: V2;
     if (P.x < GOAL + 0.3) t = { x: GOAL + 0.35, y: MID + (P.y < MID ? -0.7 : 0.7) };
@@ -2957,6 +3008,176 @@ export class PlayRink {
     }
     const c = loc(s, t);
     g.tx = c.x; g.ty = c.y; g.urg = 1; g.back = true;
+  }
+  /**
+   * The goalie's plays out of his crease (the AI, both teams' goalies): a puck dumped or rimmed in behind his net
+   * that he gets to well before the forecheckers — out to stop it inside the trapezoid (never outside it), then he
+   * leaves it for a defenceman right there, passes it up the side to an open man, or rims it out under pressure, and
+   * goes back; a loose puck just out of his crease with an attacker coming for it — he jumps out at it: lies on it in
+   * his crease, knocks it away out of it (falling on a puck outside the crease is a minor in the KHL), then he is down
+   * on the ice for a moment. True while he is on such a play (his target set — or move() acting the jump out).
+   */
+  /** A number 0…1 for a choice that only changes how a play looks or its exact moment, from the play itself — not
+   *  drawn from the match's random sequence, which would turn the rest of the match into another one. */
+  private look(key: number): number { const v = Math.sin(key * 12.9898 + 78.233) * 43758.5453; return v - Math.floor(v); }
+  private goalieAct(g: Sk): boolean {
+    const p = this.puck, s = g.side;
+    if (this.mode !== 'play' || this.ps || this.opts.kind === 'so' || this.held) { g.gk = undefined; return false; }
+    const gk = g.gk;
+    if (gk?.k === 'jump' || gk?.k === 'down') return true;
+    if (gk?.k === 'have') {
+      if (p.carrier || p.shot || p.dead || dist(p, g) > 1.4) { g.gk = undefined; g.gkCool = this.tau + 1.5; return false; }
+      g.tx = g.x; g.ty = g.y; g.urg = 0.2; g.back = false;
+      const opp = Math.min(99, ...this.skaters((1 - s) as Side, false).filter(a => a.stun <= 0).map(a => dist(a, p)));
+      if (this.tau >= gk.until || opp < 2.6) this.goaliePlays(g, opp);
+      return true;
+    }
+    if (gk?.k === 'fetch') {
+      const t = this.fetchSpot(g, 0.15);
+      if (!t || this.tau - gk.t0 > 4) { g.gk = undefined; g.gkCool = this.tau + 1.5; return false; }
+      g.tx = t.x; g.ty = t.y; g.urg = 1; g.back = false;
+      return true;
+    }
+    if ((g.gkCool ?? 0) > this.tau || g.stun > 0) return false;
+    const t = this.fetchSpot(g, 0.9, true);
+    if (t) {
+      g.gk = { k: 'fetch', t0: this.tau }; g.tx = t.x; g.ty = t.y; g.urg = 1; g.back = false;
+      this.play('loose', s, `${g.name} выходит из ворот за шайбой`, g);
+      return true;
+    }
+    return this.jumpOut(g);
+  }
+  /** Where the goalie meets a free puck behind his own net, inside the trapezoid, if he gets there `margin` s before
+   *  any opponent (and about as soon as his own men) — else null. `start`: whether to go at all (the puck behind the
+   *  goal line already, or about to be); on his way he keeps going while it stays about there. */
+  private fetchSpot(g: Sk, margin: number, start = false): V2 | null {
+    const p = this.puck, s = g.side;
+    if (p.carrier || p.dead || p.shot || p.inNet !== null || p.h > 0.4 || p.icing !== null) return null;
+    if (p.passTo && p.passBy?.side === s && p.passBy !== g) return null;
+    const sp = Math.hypot(p.vx, p.vy);
+    if (sp > 15) return null;
+    if (start) {
+      const now = loc(s, p), soon = loc(s, inside({ x: p.x + p.vx * 0.4, y: p.y + p.vy * 0.4 }, 0.45));
+      if (now.x > GOAL - 0.2 && soon.x > GOAL - 0.2) return null;
+    }
+    // the first point of its path (round the boards) he can skate to in time
+    let at: V2 | null = null, tg = 0;
+    for (let t = 0; t <= 1.6 + 1e-9; t += 0.1) {
+      const q = inside({ x: p.x + p.vx * t * (1 - 0.03 * t), y: p.y + p.vy * t * (1 - 0.03 * t) }, 0.45);
+      const need = dist(g, q) / (g.max * 0.95) + 0.15;
+      if (need <= t || t > 1.55) { at = q; tg = need; break; }
+    }
+    if (!at) return null;
+    const A = loc(s, at), behind = GOAL - A.x, slack = start ? 0 : 0.6;
+    if (behind < (start ? 0.35 : -0.2) || Math.abs(A.y - MID) > 6 + slack || !inTrapezoid(behind, Math.abs(A.y - MID) + 0.55 - slack)) return null;
+    const race = (side: Side) => Math.min(99, ...this.skaters(side, false).filter(a => a.stun <= 0 && a.on === 'ice').map(a => dist(a, at!) / (a.max * 0.9)));
+    if (race((1 - s) as Side) < tg + margin || (start && race(s) < tg - 0.3)) return null;
+    return at;
+  }
+  /** He has got to it behind his net: stopped dead on his stick, his team's to play. */
+  private goalieGather(g: Sk) {
+    const p = this.puck, s = g.side;
+    this.trapezoidRule(g);
+    const a = Math.atan2(p.y - g.y, p.x - g.x), b = inside({ x: g.x + Math.cos(a) * 0.7, y: g.y + Math.sin(a) * 0.7 }, 0.12);
+    p.x = b.x; p.y = b.y; p.vx = 0; p.vy = 0; p.h = 0; p.vh = 0; p.leg++;
+    p.last = g; p.passTo = null; p.icing = null; p.noTouch = null; p.saucer = false;
+    g.gk = { k: 'have', t0: this.tau, until: this.tau + 0.4 + this.look(this.tau) * 0.6 };
+    this.play('loose', s, `${g.name} останавливает шайбу за воротами`, g);
+  }
+  /** Behind the net with the puck stopped: left for a defenceman right there, a pass up the side to an open man, or
+   *  (nobody open, a forechecker on him) rimmed hard round the boards. */
+  private goaliePlays(g: Sk, opp: number) {
+    const p = this.puck, s = g.side;
+    this.trapezoidRule(g);
+    g.gk = undefined; g.gkCool = this.tau + 2.5;
+    const mates = this.skaters(s, false).filter(a => a.stun <= 0 && a.on === 'ice');
+    const near = mates.filter(a => dist(a, p) < 2.2).sort((u, v) => dist(u, p) - dist(v, p))[0];
+    if (near && opp > 3.5) { p.noTouch = g; p.noTouchUntil = this.tau + 1.2; this.play('loose', s, `${g.name} оставляет шайбу партнёру — ${near.name}`, g); return; }
+    const opps = this.skaters((1 - s) as Side, false);
+    let best: { a: Sk; v: number } | null = null;
+    for (const a of mates) {
+      const d = dist(a, p), A = loc(s, a);
+      if (d < 3 || d > 26 || (Math.abs(A.y - MID) < 3.5 && A.x < GOAL + 9)) continue; // (never across the slot)
+      const open = Math.min(99, ...opps.map(o => dist(o, a))), lane = Math.min(99, ...opps.map(o => segDist(o, p, a)));
+      if (lane < 1.3 || open < 2.2 || this.roundNet(s, p, a, 0.12)) continue;
+      const v = Math.min(open, 8) * 0.5 + Math.min(lane, 5) - d * 0.06 + (A.x - loc(s, p).x) * 0.04;
+      if (!best || v > best.v) best = { a, v };
+    }
+    let t: V2, sp: number;
+    const to = best?.a ?? null;
+    if (to) { t = { x: to.x + to.vx * 0.3, y: to.y + to.vy * 0.3 }; sp = clamp(dist(p, t) * 0.9 + 4, 7, 17); }
+    else {
+      // up the boards on the side away from the nearest forechecker
+      const f = opps.filter(o => o.stun <= 0).sort((u, v) => dist(u, p) - dist(v, p))[0];
+      const up = f ? loc(s, f).y > MID : loc(s, p).y < MID, rim = (u: boolean) => loc(s, { x: GOAL + 14, y: u ? 0.6 : W - 0.6 });
+      // not into the back of his own net: the other way round, or right along the end boards
+      t = !this.roundNet(s, p, rim(up), 0.12) ? rim(up) : !this.roundNet(s, p, rim(!up), 0.12) ? rim(!up)
+        : loc(s, { x: Math.min(loc(s, p).x, GOAL - NET_DEPTH - 0.3), y: up ? 0.6 : W - 0.6 });
+      sp = 17;
+    }
+    const dx = t.x - p.x, dy = t.y - p.y, d = Math.hypot(dx, dy) || 1;
+    p.vx = (dx / d) * sp; p.vy = (dy / d) * sp; p.h = 0; p.vh = 0; p.leg++; p.passTo = to; p.passBy = g;
+    p.noTouch = g; p.noTouchUntil = this.tau + 0.5; p.last = g; p.icing = null; this.released(g);
+    this.play('loose', s, to ? `${g.name} отдаёт шайбу — ${to.name}` : `${g.name} выбрасывает шайбу по борту`, g);
+  }
+  /** KHL: behind the goal line the goalie plays the puck only inside the trapezoid — a minor for delay of game
+   *  otherwise (the puck's position decides). True if he broke it. */
+  private trapezoidRule(g: Sk): boolean {
+    const P = loc(g.side, this.puck), behind = GOAL - P.x;
+    if (inTrapezoid(behind, P.y - MID)) return false;
+    this.foul(g, PEN_REASON.gkDelay, g);
+    return true;
+  }
+  /** A loose puck just out of his crease, an attacker coming for it, the goalie as close: he jumps out at it. */
+  private jumpOut(g: Sk): boolean {
+    const p = this.puck, s = g.side;
+    if (p.carrier || p.dead || p.shot || p.h > 0.3 || p.inNet !== null || (p.noTouch === g && this.tau < p.noTouchUntil)) return false;
+    const P = loc(s, p), dC = Math.hypot(P.x - GOAL, P.y - MID);
+    if (P.x < GOAL + 0.4 || dC < 1.3 || dC > 3.4 || Math.abs(P.y - MID) > 2.8 || Math.hypot(p.vx, p.vy) > 6) return false;
+    const dg = dist(g, p);
+    const da = Math.min(99, ...this.skaters((1 - s) as Side, false).filter(a => a.stun <= 0).map(a => dist(a, p)));
+    if (da > 4.5 || da < dg * 0.7 || dg > 2.8) return false;
+    if (Math.min(99, ...this.skaters(s, false).filter(a => a.stun <= 0).map(a => dist(a, p))) < dg - 0.3) return false;
+    // (a reaction: a moment after the chance came up, not on the very step)
+    if (g.jumpSeen === undefined || this.tau - g.jumpSeen > 0.5) { g.jumpSeen = this.tau; return false; }
+    if (this.tau - g.jumpSeen < 0.12 + this.look(g.jumpSeen) * 0.15) return false;
+    g.jumpSeen = undefined;
+    const to = { x: p.x + p.vx * GK_JUMP * 0.8, y: p.y + p.vy * GK_JUMP * 0.8 };
+    g.gk = { k: 'jump', t0: this.tau, from: { x: g.x, y: g.y }, to };
+    g.fa = Math.atan2(to.y - g.y, to.x - g.x);
+    this.play('loose', s, `${g.name} выпрыгивает за шайбой`, g);
+    return true;
+  }
+  /** The jump out acted out (move() for him): launched along the ice onto the puck, then down for a moment. */
+  private gkMove(g: Sk) {
+    const gk = g.gk!, p = this.puck;
+    if (gk.k === 'jump') {
+      const u = Math.min(1, (this.tau - gk.t0) / GK_JUMP), e = 1 - (1 - u) * (1 - u);
+      const x = gk.from.x + (gk.to.x - gk.from.x) * e, y = gk.from.y + (gk.to.y - gk.from.y) * e;
+      g.vx = (x - g.x) / STEP; g.vy = (y - g.y) / STEP; g.x = x; g.y = y;
+      if (u >= 1 || (dist(g, p) < 0.6 && !p.carrier)) this.jumpLand(g);
+      return;
+    }
+    if (gk.k !== 'down') return;
+    g.vx *= 0.85; g.vy *= 0.85; g.x += g.vx * STEP; g.y += g.vy * STEP;
+    if (this.tau >= gk.until) { g.gk = undefined; g.gkCool = this.tau + 2; }
+  }
+  private jumpLand(g: Sk) {
+    const p = this.puck, s = g.side;
+    g.gk = { k: 'down', t0: this.tau, until: this.tau + GK_DOWN };
+    if (p.carrier || p.dead || p.shot || p.h > 0.4 || dist(g, p) > 1.1) return;
+    const P = loc(s, p), inCrease = P.x >= GOAL - 0.1 && Math.hypot(P.x - GOAL, P.y - MID) < RINK.crease + 0.35;
+    const pressed = this.skaters((1 - s) as Side, false).some(a => a.stun <= 0 && dist(a, p) < 2.6);
+    if (inCrease && pressed) {
+      this.play('freeze', s, `${g.name} ложится на шайбу`, g); this.scrum(g); this.startStop('freeze', zoneDot(s, p.y), 1.2);
+      this.held = { g, kind: 'lie', t0: this.tau, from: { x: p.x, y: p.y, h: 0 } }; this.holdPuck();
+      return;
+    }
+    // knocked away to the corner on his side of the net
+    const t = loc(s, { x: GOAL + 1.5, y: P.y < MID ? 1 : W - 1 }), dx = t.x - p.x, dy = t.y - p.y, d = Math.hypot(dx, dy) || 1, sp = 9 + this.look(this.tau) * 4;
+    p.vx = (dx / d) * sp; p.vy = (dy / d) * sp; p.h = 0; p.vh = 0; p.leg++; p.passTo = null; p.last = g; p.icing = null;
+    p.noTouch = g; p.noTouchUntil = this.tau + 0.6; this.released(g, true);
+    this.play('clear', s, `${g.name} в прыжке выбивает шайбу`, g);
   }
   /** Out of position: how far the goalie is from his angle on this shot (metres). */
   private goalieOff(g: Sk, from: V2): number {
@@ -2969,6 +3190,7 @@ export class PlayRink {
   /* ---------------- skating ---------------- */
   private move(a: Sk) {
     const dt = STEP;
+    if (a.goalie && (a.gk?.k === 'jump' || a.gk?.k === 'down')) { this.gkMove(a); return; }
     // climbing over the boards / walking through the door: he is not skating yet
     if (a.hopTo !== undefined) {
       if (this.tau < a.hopTo) { a.vx = 0; a.vy = 0; a.fa = this.toIce(a.side); return; }
@@ -4054,6 +4276,9 @@ export class PlayRink {
         if (dist(g, p) < 0.4 || (crossed && reach) || atLine) { this.save(g, shot); return; }
         continue;
       }
+      // out behind his net for it: he stops it with his stick; on it already, or in a jump: nothing more here
+      if (!shot && g.gk?.k === 'fetch' && p.h < 0.4 && dist(g, p) < 0.95 && Math.hypot(p.vx - g.vx, p.vy - g.vy) < 16) { this.goalieGather(g); return; }
+      if (g.gk && g.gk.k !== 'fetch') continue;
       if (!shot && p.h < 1.1 && segDist(g, { x: ox, y: oy }, p) < 0.5 && !(p.noTouch === g && this.tau < p.noTouchUntil)) {
         // a pass across the crease or a loose puck into his pads
         const spd = Math.hypot(p.vx, p.vy);
@@ -4188,10 +4413,11 @@ export class PlayRink {
     }
     if (this.rand() < catchP) {
       // a high one into the glove (brought in to his chest), a low one smothered on the ice under the glove and pads
-      const kind = p.h > 0.32 ? 'glove' : 'cover';
+      // (one into his body — chest, belly — is pressed to it, often sitting back on his heels)
+      const kind: GoalieHold = p.h > 0.3 && p.h < 1.0 && Math.abs(lat) < 0.32 && this.look(p.x + p.y) < 0.6 ? 'clutch' : p.h > 0.32 ? 'glove' : 'cover';
       p.vx = 0; p.vy = 0; p.vh = 0;
       const from = { x: p.x, y: p.y, h: p.h };
-      this.play('freeze', g.side, kind === 'glove' ? `Сейв: ${g.name} ловит шайбу в ловушку` : `Сейв: ${g.name} ловит и накрывает шайбу`, g);
+      this.play('freeze', g.side, kind === 'glove' ? `Сейв: ${g.name} ловит шайбу в ловушку` : kind === 'clutch' ? `Сейв: ${g.name} прижимает шайбу к себе` : `Сейв: ${g.name} ловит и накрывает шайбу`, g);
       this.scrum(g);
       this.startStop('freeze', zoneDot(g.side, p.y), 1.3);
       this.held = { g, kind, t0: this.tau, from }; this.holdPuck();
@@ -4215,9 +4441,12 @@ export class PlayRink {
   private goalieStop(g: Sk, spd: number) {
     const p = this.puck, attackers = this.skaters((1 - g.side) as Side).some(a => dist(a, g) < 3.2);
     if (spd < 9 && attackers) {
-      // smothered where it reached him (his glove comes down onto it)
-      p.vx = 0; p.vy = 0; p.h = 0; this.play('freeze', g.side, `${g.name} накрывает шайбу`, g); this.scrum(g); this.startStop('freeze', zoneDot(g.side, p.y), 1.2);
-      this.held = { g, kind: 'cover', t0: this.tau, ...(dist(p, g) < 0.9 ? { from: { x: p.x, y: p.y, h: 0 } } : {}) }; this.holdPuck();
+      // smothered where it reached him: the glove reaches out and pulls it in under him — or, a little out in front
+      // of his pads, he falls forward onto it
+      const fwd = Math.cos(g.fa) * (p.x - g.x) + Math.sin(g.fa) * (p.y - g.y);
+      const kind: GoalieHold = fwd > 0.55 || (fwd > 0.3 && this.look(p.x * 3 + p.y) < 0.35) ? 'lie' : 'cover';
+      p.vx = 0; p.vy = 0; p.h = 0; this.play('freeze', g.side, kind === 'lie' ? `${g.name} ложится на шайбу` : `${g.name} накрывает шайбу`, g); this.scrum(g); this.startStop('freeze', zoneDot(g.side, p.y), 1.2);
+      this.held = { g, kind, t0: this.tau, ...(dist(p, g) < 1.4 ? { from: { x: p.x, y: p.y, h: 0 } } : {}) }; this.holdPuck();
       return;
     }
     p.x = g.x + Math.cos(g.fa) * 0.45; p.y = g.y + Math.sin(g.fa) * 0.45;
@@ -4516,7 +4745,13 @@ export class PlayRink {
   private moveOf(a: Sk): { mv: MoveKind | null; mt: number } {
     const act = a.act;
     // the goalie's freeze; a fight; the scorer's celebration; a dive to block
-    if (this.held?.g === a) return { mv: this.held.kind, mt: smooth01((this.tau - this.held.t0) / HOLD_IN) };
+    if (this.held?.g === a) return { mv: this.held.kind, mt: smooth01((this.tau - this.held.t0) / holdIn(this.held.kind)) };
+    if (a.goalie && a.gk) {
+      const gk = a.gk;
+      if (gk.k === 'jump') return { mv: 'gjump', mt: clamp((this.tau - gk.t0) / GK_JUMP, 0, 1) };
+      if (gk.k === 'down') return { mv: 'gdown', mt: clamp((this.tau - gk.t0) / (gk.until - gk.t0), 0, 1) };
+      if (gk.k === 'have') return { mv: 'gplay', mt: smooth01((this.tau - gk.t0) / 0.25) };
+    }
     const fg = this.fightOn;
     if (fg && (fg.a === a || fg.b === a) && a.fall <= 0) return { mv: 'fight', mt: clamp((this.tau - fg.t0) / FIGHT_DUR, 0, 1) };
     if (this.celeb?.id === a.id && this.mode === 'stop') { const u = (this.tau - this.celeb.t0) / CELEB_DUR; if (u >= 0 && u < 1) return { mv: this.celeb.kind, mt: u }; }

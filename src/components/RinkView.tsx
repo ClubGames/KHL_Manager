@@ -41,6 +41,7 @@ function RinkMarkings() {
       </g>)}
       {NEUTRAL_DOTS.map(d => <circle key={`${d.x}-${d.y}`} cx={d.x} cy={d.y} r={DOT_R} fill="#dc6070" data-rink-neutral-dot />)}
       {GOAL_X.map((x, i) => { const s = i ? -1 : 1; return <g key={x}>
+        {[-1, 1].map(sy => <path key={sy} d={`M ${x} ${25 + sy * RINK.trapezoid.atGoalLine * U} L ${s > 0 ? 0 : 100} ${25 + sy * RINK.trapezoid.atBoards * U}`} stroke="#db5066" strokeWidth={RINK.lineWidth * U * 2} data-rink-trapezoid />)}
         <path d={`M ${x} ${25 - CREASE_R} A ${CREASE_R} ${CREASE_R} 0 0 ${i ? 0 : 1} ${x} ${25 + CREASE_R} Z`} fill="#6db9df66" stroke="#db5066" strokeWidth=".12" />
         <rect x={s > 0 ? x - NET_D : x} y={25 - NET_W / 2} width={NET_D} height={NET_W} rx=".5" fill="#beced9" stroke="#ce3d51" strokeWidth=".3" />
       </g>; })}

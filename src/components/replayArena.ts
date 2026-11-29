@@ -152,6 +152,11 @@ function paintIce(ctx: CanvasRenderingContext2D, w: number, h: number, logo?: HT
   for (const [gx, s] of [[RINK.goalLine, 1], [RINK.length - RINK.goalLine, -1]] as const) {
     ctx.fillStyle = '#7fc3e6'; ctx.strokeStyle = RED; ctx.lineWidth = 3 * u;
     ctx.beginPath(); ctx.moveTo(X(gx), Y(HALF_W - RINK.crease)); ctx.arc(X(gx), Y(HALF_W), X(RINK.crease), -Math.PI / 2, Math.PI / 2, s < 0); ctx.closePath(); ctx.fill(); ctx.stroke();
+    // the goalkeeper's trapezoid behind the net: from the goal line out to the end boards
+    const T = RINK.trapezoid, eb = s > 0 ? 0 : RINK.length;
+    ctx.lineWidth = Math.max(3 * u, X(RINK.lineWidth));
+    for (const sy of [-1, 1]) { ctx.beginPath(); ctx.moveTo(X(gx), Y(HALF_W + sy * T.atGoalLine)); ctx.lineTo(X(eb), Y(HALF_W + sy * T.atBoards)); ctx.stroke(); }
+    ctx.lineWidth = 3 * u;
     // the two short "goalkeeper" ticks inside the crease
     for (const sy of [-1, 1]) { ctx.beginPath(); ctx.moveTo(X(gx + s * 1.22), Y(HALF_W + sy * 1.22)); ctx.lineTo(X(gx + s * 1.22), Y(HALF_W + sy * 1.07)); ctx.stroke(); }
   }
