@@ -10,7 +10,7 @@ import { RinkAI, type RinkPlay } from '../src/game/rinkAI';
 import { PlayRink } from '../src/game/playRink';
 import type { LiveFrame } from '../src/game/rinkPlayback';
 import { BLUE, GOAL, OfficialCrew, insideRink, penaltyGesture, type Gesture } from '../src/components/officialCrew';
-import { INTRO_PACE, OFFICIALS_ZONE, gateOf, introCamera, introChapter, introCoaches, introOfficials, introPoses, introShow, lineup, planIntro, type IntroSkater } from '../src/components/matchIntro';
+import { CLIMB, INTRO_PACE, OFFICIALS_ZONE, gateOf, introCamera, introChapter, introCoaches, introOfficials, introPoses, introShow, lineup, planIntro, type IntroSkater } from '../src/components/matchIntro';
 import { benchSeat, BENCH, COACH_Z, OFFICIALS_DOOR_X, TUNNEL } from '../src/components/arenaBenches';
 import { GOAL_SHOW, SLOW, goalReplay, momentReplay, pickMoment, replayAngle, replayCamera, replayLength, replayTau, celebrateCamera } from '../src/components/liveShow';
 import { toWorld } from '../src/components/replayCameras';
@@ -344,6 +344,35 @@ test('the entrance: officials out of their corridor, each team out of its tunnel
 });
 
 // ---- the broadcast between the plays: goal celebrations and replays ----
+test('the entrance: the reserves climb over the boards onto their seats (a vault on the boards\' line — no flying), then a step back to the seat; the captain who does not start the same at the settle', () => {
+  const s = dressed(), plan = planIntro(s), T = plan.t;
+  const reserves = s.filter(x => !x.start && x.seat);
+  const capA = s.find(x => x.side === 1 && x.captain)!;
+  for (const x of reserves) {
+    const seen: number[] = [];
+    let lastVault = -1, prev: ReturnType<typeof introPoses> extends Map<string, infer P> ? P | null : never = null;
+    for (let t = 0; t < T.length; t += 1 / 30) {
+      const p = introPoses(plan, t).get(x.id)!;
+      if (p.vault) {
+        seen.push(p.vault.u); lastVault = t;
+        assert.ok(Math.abs(p.vault.z + RINK_HW) < 1e-6 && Math.abs(p.vault.x - x.seat!.x) < .05, `${x.id}: the climb on the boards' line in front of his seat`);
+        assert.ok(p.vault.from === 0 && p.vault.to === BENCH.floor, 'from the ice onto the bench floor');
+      }
+      // nobody flies: off the ice he is on the floor (or sat), the climb is the figure's own
+      if (p.visible && !p.sit && !p.vault) assert.ok(p.y <= BENCH.floor + 1e-6, `${x.id} at ${t.toFixed(2)}: y ${p.y.toFixed(2)}`);
+      if (prev?.vault && !p.vault && x.id !== capA.id) assert.ok(p.walk === 1 && p.z < -RINK_HW, 'down on the bench floor, walking to the seat');
+      prev = p;
+    }
+    if (x.id === capA.id) continue;
+    assert.ok(seen.length > 20 && seen[0] < .05 && seen[seen.length - 1] > .95, `${x.id}: the whole climb (${seen.length} frames, ${seen[0]?.toFixed(2)}…${seen[seen.length - 1]?.toFixed(2)})`);
+    const end = introPoses(plan, lastVault + CLIMB.walk + .1).get(x.id)!;
+    assert.ok(end.sit && Math.hypot(end.x - x.seat!.x, end.z - x.seat!.z) < .01, `${x.id} sat on his seat after the climb`);
+  }
+  // the visitors' captain (in line for the anthem, not in the starting five) climbs over at the settle
+  const cap = [0, .5, 1, 1.5, 2, 2.5].map(d => introPoses(plan, T.settle + 3 + d).get(capA.id)!);
+  assert.ok(cap[0].vault && cap[1].vault && cap[1].vault.u > .4 && !cap[2].vault && cap[2].walk === 1 && cap[5].sit, 'the captain over the boards at the settle');
+  assert.ok(T.settle + 3 + CLIMB.vault + CLIMB.walk <= T.length, 'sat before the match starts');
+});
 test('the entrance is alive: brisk skates with a hard stop, crossovers round the loops, nobody a statue in line (eyes, stick taps, still for the anthem), a handshake also without a captain', () => {
   const s = dressed(), plan = planIntro(s), T = plan.t, [H, A] = plan.teams;
   const at = (t: number) => introPoses(plan, t);

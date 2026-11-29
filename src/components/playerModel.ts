@@ -143,6 +143,17 @@ const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
 const smooth = (v: number) => { const t = clamp01(v); return t * t * (3 - 2 * t); };
 const vec = (x: number, y: number, z: number) => new T.Vector3(x, y, z);
 const mixV = (a: T.Vector3, b: T.Vector3, t: number) => a.clone().lerp(b, t);
+/** A smooth curve through keys [u, value] (a cubic Hermite with Catmull-Rom tangents, flat at both ends). */
+const keyed = (u: number, k: [number, number][]) => {
+  if (u <= k[0][0]) return k[0][1];
+  const n = k.length;
+  if (u >= k[n - 1][0]) return k[n - 1][1];
+  let i = 0; while (u > k[i + 1][0]) i++;
+  const [t0, v0] = k[i], [t1, v1] = k[i + 1], h = t1 - t0;
+  const m0 = i > 0 ? (v1 - k[i - 1][1]) / (t1 - k[i - 1][0]) : 0, m1 = i + 2 < n ? (k[i + 2][1] - v0) / (k[i + 2][0] - t0) : 0;
+  const s = (u - t0) / h, s2 = s * s, s3 = s2 * s;
+  return (2 * s3 - 3 * s2 + 1) * v0 + (s3 - 2 * s2 + s) * h * m0 + (-2 * s3 + 3 * s2) * v1 + (s3 - s2) * h * m1;
+};
 
 /** Rotate a bone so the direction to its child points at `target` (minimal rotation, world space). */
 function aim(bone: T.Object3D, child: T.Object3D, target: T.Vector3) {
@@ -1001,63 +1012,78 @@ export class PlayerFigure {
   }
 
   /**
-   * Over the boards (a line change on the fly, or off the ice into the bench). The root stands on the boards' line,
-   * facing the way he goes (+z); he leaves the floor at height `from` (behind him) and lands on `to` (in front).
-   * u 0…1: up to the boards, both gloves onto the top (the stick in the top hand laid across it), the weight onto the
-   * hands — up, the body turned side-on and the skates swung over together to the `lead` side (+1 his left), the hips
-   * just clearing the top — down the far side, the knees taking the landing, the stick back to the ice and away.
+   * Over the boards (a line change on the fly, off the ice into the bench, the reserves to their seats before the
+   * match) the way a player really climbs it — not a jump: the root stands on the boards' line facing the way he goes
+   * (+z); he leaves the floor at height `from` (behind him) and lands on `to` (in front). u 0…1:
+   *  0–.16  both gloves onto the top of the boards (the stick in the top hand, its blade hanging down the far side),
+   *         the knees bent, the weight onto the hands;
+   *  .16–.44 the lead knee up, the hips up onto the top cap and turned side-on, the lead skate swung round over it
+   *         (`lead` +1 his left), the other one a beat behind;
+   *  .44–.58 sitting on the cap for a moment, both legs coming over;
+   *  .58–.74 sliding off the far side, the skates down to the floor, the gloves pushing off the top;
+   *  .74–1  the knees taking the landing, square again, the stick back on the ice, the first push.
    */
   vault(u: number, o: { lead?: 1 | -1; from?: number; to?: number } = {}) {
     this.reset();
     this.props(true);
     u = clamp01(u);
-    const lead = o.lead ?? 1, y0 = o.from ?? 0, y1 = o.to ?? 0, m = this.hand, FY = .023 + LIFT * .2;
-    const hipRest = this.restRig.get('UpperLegL')?.pos.y ?? .9;
-    const load = smooth(u / .2), up = smooth((u - .14) / .3), down = smooth((u - .42) / .26);
-    const land = Math.sin(Math.PI * clamp01((u - .6) / .32)), free = smooth((u - .58) / .22), away = smooth((u - .78) / .22);
-    // the hips: crouched behind the boards → up just over the top cap → out over the far side → down into the landing
-    const over = up * (1 - down);
-    const hipY = lerp(lerp(y0 + hipRest + LIFT - .16 * load, 1.07 + .3, up), y1 + hipRest + LIFT - .2 * land, down);
-    const hipZ = lerp(lerp(-.42, -.3, load), .12, up) + (.42 - .12) * down + .12 * away;
-    // side-on over the top (the legs go round the lead side), square again as he lands
-    const yaw = lead * 1.05 * over;
+    const L = o.lead ?? 1, y0 = o.from ?? 0, y1 = o.to ?? 0, m = this.hand, FY = .023 + LIFT * .2;
+    const hipRest = this.restRig.get('UpperLegL')?.pos.y ?? .9, H0 = hipRest + LIFT, CAP = 1.09;
+    // the hips: crouched behind the boards → up onto the cap (sitting on it, off to the side away from the legs) → off the far side, low on the landing
+    const hipY = keyed(u, [[0, y0 + H0 - .07], [.16, y0 + H0 - .17], [.32, CAP + .07], [.44, CAP + .13], [.56, CAP + .11], [.68, y1 + H0 - .1], [.8, y1 + H0 - .3], [1, y1 + H0 - .13]]);
+    const hipZ = keyed(u, [[0, -.34], [.16, -.3], [.32, -.12], [.44, -.01], [.56, .08], [.68, .27], [.8, .4], [1, .48]]);
+    const hipX = -L * keyed(u, [[0, 0], [.3, .06], [.44, .12], [.56, .1], [.7, .03], [.82, 0]]);
+    const yaw = L * keyed(u, [[0, 0], [.2, .08], [.36, .85], [.48, 1.2], [.6, 1], [.72, .35], [.86, 0], [1, 0]]);
+    const lean = keyed(u, [[0, .28], [.16, .55], [.32, .5], [.46, .22], [.6, .32], [.72, .55], [.82, .62], [1, .36]]);
+    const roll = -L * keyed(u, [[0, 0], [.3, .12], [.46, .22], [.6, .14], [.72, 0]]);
     this.rig.rotation.set(0, yaw, 0);
-    this.rig.position.set(-lead * .12 * over, hipY - hipRest, hipZ);
-    // leaning onto the hands, the shoulders kept square to the boards, the head on the ice ahead
-    const lean = .35 * load * (1 - down) + .45 * over + .3 * land * (1 - away);
-    this.turn('Abdomen', _t1.setFromAxisAngle(X, lean * .6).multiply(_t2.setFromAxisAngle(Z, lead * .25 * over)));
-    this.turn('Torso', _t1.setFromAxisAngle(Y, -yaw * .45).multiply(_t2.setFromAxisAngle(X, lean * .3)));
-    this.turn('Chest', _t1.setFromAxisAngle(Y, -yaw * .3));
+    this.rig.position.set(hipX, hipY - hipRest, hipZ);
+    this.turn('Abdomen', _t1.setFromAxisAngle(X, lean * .6).multiply(_t2.setFromAxisAngle(Z, roll)));
+    // the shoulders stay square to where he goes (the eyes on the play) while the hips turn under them
+    this.turn('Torso', _t1.setFromAxisAngle(Y, -yaw * .5).multiply(_t2.setFromAxisAngle(X, lean * .3)));
+    this.turn('Chest', _t1.setFromAxisAngle(Y, -yaw * .25));
     this.turn('Neck', _t1.setFromAxisAngle(X, -lean * .8).multiply(_t2.setFromAxisAngle(Y, -yaw * .2)));
     this.root.updateMatrixWorld(true);
-    // the skates: on the floor behind → tucked up and swung round the lead side over the top → down onto the far floor
-    const feet: [T.Vector3, T.Vector3] = [vec(.16, y0 + FY, -.4), vec(-.16, y0 + FY, -.4)];
-    const yawF: [number, number] = [.12, -.12];
+    // the skates: the lead one up and round over the cap, the other a beat behind and tighter; staggered on landing
+    const lx = (k: number) => k * L;
+    const leadF = {
+      x: keyed(u, [[0, .16 * L], [.18, .16 * L], [.3, lx(.34)], [.42, lx(.72)], [.54, lx(.6)], [.66, lx(.26)], [.74, .17 * L], [1, .17 * L]]),
+      y: keyed(u, [[0, y0], [.18, y0 + .02], [.3, .82], [.42, 1.17], [.54, 1.02], [.66, y1 + .42], [.73, y1], [1, y1]]),
+      z: keyed(u, [[0, -.38], [.18, -.36], [.3, -.24], [.42, .02], [.54, .3], [.66, .44], [.74, .47], [1, .56]]),
+    };
+    const trailF = {
+      x: keyed(u, [[0, -.16 * L], [.24, -.16 * L], [.36, lx(.16)], [.48, lx(.56)], [.6, lx(.42)], [.7, lx(.08)], [.78, -.17 * L], [1, -.17 * L]]),
+      y: keyed(u, [[0, y0], [.24, y0 + .02], [.36, .74], [.48, 1.14], [.6, .92], [.7, y1 + .32], [.77, y1], [1, y1]]),
+      z: keyed(u, [[0, -.38], [.24, -.36], [.36, -.22], [.48, .04], [.6, .32], [.7, .43], [.78, .4], [1, .36]]),
+    };
+    const air = (f: { y: number; z: number }, floor: number) => clamp01((f.y - floor - .05) / .5);
+    const feet: [T.Vector3, T.Vector3] = [vec(0, 0, 0), vec(0, 0, 0)], yawF: [number, number] = [.12, -.12];
+    const poles: [T.Vector3, T.Vector3] = [vec(0, 0, 0), vec(0, 0, 0)];
     ([0, 1] as const).forEach(i => {
-      const side = i ? -1 : 1, leading = side === lead ? 1 : 0;
-      // (the lead leg a beat ahead of the other)
-      const k = clamp01((u - .16 + leading * .04) / .5), arc = Math.sin(Math.PI * k), e = smooth(k);
-      const f = vec(side * .16 + lead * .42 * arc - lead * .06 * arc * (1 - leading), lerp(y0, y1, e) + FY + (1.07 + .16 - FY - Math.max(y0, y1)) * arc * arc * (3 - 2 * arc) + .05 * leading * arc, lerp(-.4, .46, smooth((k - .08) / .84)) + .06 * leading * arc);
-      feet[i] = f;
-      yawF[i] = side * .12 + lead * .9 * arc;
+      const side = i ? -1 : 1, f = side === L ? leadF : trailF;
+      // never through the boards: over the cap a skate is above it; never through a floor
+      let y = Math.max(f.y, f.z < 0 ? y0 : y1);
+      if (Math.abs(f.z) < .16) y = Math.max(y, CAP + .05 + .1 * (1 - Math.abs(f.z) / .16));
+      feet[i].set(f.x, y + FY, f.z);
+      const k = air({ y, z: f.z }, f.z < 0 ? y0 : y1);
+      yawF[i] = side * .12 + L * .9 * k;
+      // the knees up and out to the lead side (round the boards, not into them)
+      poles[i].set(side * .25 + L * 1.1 * k, -.1 + .65 * k, 1 - .75 * k);
     });
-    // landed: the skates apart, the knees bent, the weight forward
-    if (u > .7) for (const i of [0, 1] as const) { const s = i ? -1 : 1; feet[i].lerp(vec(s * .17, y1 + FY, .46 + .12 * away), smooth((u - .7) / .12)); }
-    // (the knees come up and out to the lead side, not forward into the boards)
-    const kneeOut = Math.max(over, smooth((u - .06) / .14) * (1 - down));
-    const poles: [T.Vector3, T.Vector3] = [vec(.25 + lead * 1.1 * kneeOut, -.1 + .7 * kneeOut, 1 - .75 * kneeOut), vec(-.25 + lead * 1.1 * kneeOut, -.1 + .7 * kneeOut, 1 - .75 * kneeOut)];
     this.legs(feet, poles, yawF);
-    // the gloves: planted on the top of the boards (at the boards' line, wherever the body is) until he is over
-    const handsOn = load * (1 - free);
-    const topHand = vec(.22 * m, 1.09, .02), lowHand = vec(-.24 * m, 1.09, .04);
-    // the stick: in the top hand, laid across the top of the boards with the blade out over the far side → back on the ice
-    const flight = vec(.22, 1.09 - .55, 1.35), hand = vec(.2, 1.1, .02);
-    const skateHeel = vec(-.52, 0, .98 + .12 * away), skateTop = vec(.1, 1.02 - .2 * land, .3);
-    const heel = mixV(mixV(skateHeel, flight, load), skateHeel, free), top = mixV(mixV(skateTop, hand, load), skateTop, free);
-    const g = this.stick(this.mir(heel), this.mir(top), 1, this.hand);
+    // the gloves on the cap, both on the side away from the legs (out of their way), until he is over and off
     const topSide = m > 0 ? 'L' : 'R', lowSide = m > 0 ? 'R' : 'L';
-    this.arm(topSide, this.world(g.top.clone().lerp(topHand, 0)), this.dirWorld(vec(m * .9, -.5, -.1)));
-    this.arm(lowSide, this.world(g.low.clone().lerp(lowHand, handsOn)), this.dirWorld(vec(-m * .9, -.3 + .6 * handsOn, -.3)));
+    const plantAt = (side: 'L' | 'R') => { const sx = side === 'L' ? 1 : -1; return vec(sx === L ? sx * .08 : sx * .42, CAP + .02, (sx === L ? -.03 : .02)); };
+    const reach = smooth(u / .08);
+    const topOn = reach * (1 - smooth((u - .6) / .1)), lowOn = reach * (1 - smooth((u - .55) / .1));
+    const land = smooth((u - .7) / .14);
+    // the stick: planted, its shaft over the top and the blade down the far side → carried as he skates away
+    const tp = plantAt(topSide), out = vec(.12 * Math.sign(tp.x || 1), -.5, 1).normalize();
+    const plantTop = tp, plantHeel = tp.clone().addScaledVector(out, this.stickLength * .97);
+    const skTop = this.mir(vec(.1, .98 - .14 * land, .3)).add(vec(hipX, 0, hipZ)), skHeel = this.mir(vec(-.5, 0, .98)).add(vec(hipX, 0, hipZ));
+    const g = this.stick(mixV(skHeel, plantHeel, topOn), mixV(skTop, plantTop, topOn), 1, this.hand);
+    this.arm(topSide, this.world(g.top), this.dirWorld(vec(m * .9, -.4, -.3)));
+    this.arm(lowSide, this.world(g.low.clone().lerp(plantAt(lowSide), lowOn)), this.dirWorld(vec(-m * .9, -.3 + .5 * lowOn, -.3)));
   }
 
   /**

@@ -46,6 +46,9 @@ export type IntroPose = {
   /** tapping his stick on the ice (for a teammate in close-up, after the anthem) 0…1 */ tap?: number;
   /** standing still for the anthem: upright, quiet 0…1 */ still?: number;
   /** pulling up hard at the end of a brisk skate (the blades across, snow off them) 0…1 */ stop?: number;
+  /** climbing over the boards (PlayerFigure.vault): the move's progress, the side the legs go round, the floors, and
+   *  where the figure's root stands (on the boards' line; x / z above follow his body through the move) */
+  vault?: { u: number; lead: 1 | -1; from: number; to: number; x: number; z: number };
 };
 export type IntroShot = { id: string; side: 0 | 1; kind: 'goalie' | 'captain' | 'leader'; t0: number; t1: number };
 type P2 = { x: number; z: number };
@@ -106,6 +109,26 @@ function along(p: Path, s: number): P2 & { dx: number; dz: number } {
   while (hi - lo > 1) { const m = (lo + hi) >> 1; if (cum[m] <= s) lo = m; else hi = m; }
   const u = (s - cum[lo]) / (cum[hi] - cum[lo] || 1), a = pts[lo], b = pts[hi];
   return { x: lerp(a.x, b.x, u), z: lerp(a.z, b.z, u), dx: b.x - a.x, dz: b.z - a.z };
+}
+/** Over the boards onto a bench seat: the climb itself (s), then down off the boards and back along the bench floor to the seat. */
+export const CLIMB = { vault: 1, walk: 1 };
+/**
+ * A man going to his bench seat (a reserve before the match, a captain who does not start): from the ice in front of
+ * the seat over the boards (PlayerFigure.vault — the gloves on the top, a leg up, sitting on the cap, the legs swung
+ * over, down onto the bench floor), a couple of steps back to the seat, turned round and sat. `t` seconds since he
+ * pulled up at the boards; x / z follow his body (the root of the climb is on the boards' line).
+ */
+function climbToSeat(id: string, seat: Seat, t: number, look: number): IntroPose {
+  const u = t / CLIMB.vault, bz = -HW;
+  if (u < 1) {
+    // (his body: from a stride off the boards on the ice side to a stride off them on the bench side)
+    const off = lerp(-.38, .48, smooth((u - .1) / .75));
+    return { x: seat.x, y: 0, z: bz - off, heading: Math.PI / 2, speed: 0, visible: true, wave: 0, sit: false, shake: 0, vault: { u, lead: hashOf(id) < .5 ? 1 : -1, from: 0, to: BENCH.floor, x: seat.x, z: bz } };
+  }
+  const w = (t - CLIMB.vault) / CLIMB.walk;
+  if (w >= 1) return { x: seat.x, y: seat.y, z: seat.z, heading: seat.heading, speed: 0, visible: true, wave: 0, sit: true, shake: 0, look };
+  const z0 = bz - .48, k = smooth(w);
+  return { x: seat.x, y: BENCH.floor, z: lerp(z0, seat.z, k), heading: angLerp(Math.PI / 2, seat.heading, smooth((w - .35) / .6)), speed: Math.abs(seat.z - z0) / CLIMB.walk * (1 - Math.abs(2 * w - 1)), visible: true, wave: 0, sit: false, shake: 0, walk: 1 };
 }
 function bezier(a: P2, b: P2, c: P2, d: P2, n = 40): P2[] {
   const out: P2[] = [];
@@ -196,7 +219,7 @@ export function planIntro(skaters: IntroSkater[]): IntroPlan {
       }
       r.peelPath = path(pts); r.spot = spot;
       r.peelDur = r.peelPath.len / INTRO_PACE.peel * 1.5;
-      team.arrive = Math.max(team.arrive, r.peel + r.peelDur + (spot ? .6 : r.seat ? .9 : 0));
+      team.arrive = Math.max(team.arrive, r.peel + r.peelDur + (spot ? .6 : r.seat ? CLIMB.vault + CLIMB.walk : 0));
     }
   }
   const lineupT = H.peel, anthem = H.arrive + .6, posts = anthem + INTRO_TIMES.anthem, hands = posts + INTRO_TIMES.posts;
@@ -371,9 +394,7 @@ export function introPoses(plan: IntroPlan, t: number): Map<string, IntroPose> {
     }
     // a reserve: over the boards onto his seat (or out through the gate)
     if (!r.seat) return hidden(p);
-    const w = clamp((tt - r.peel - r.peelDur) / .9, 0, 1), k = smooth(w);
-    const x = lerp(p.x, r.seat.x, k), z = lerp(p.z, r.seat.z, k), y = Math.sin(Math.PI * k) * .95 + r.seat.y * k;
-    return { x, y, z, heading: angLerp(Math.atan2(-(r.seat.z - p.z), r.seat.x - p.x), r.seat.heading, k * k), speed: w < 1 ? 1.5 : 0, visible: true, wave: 0, sit: w >= 1, shake: 0, look: w >= 1 ? wander(s.id, tt) * 1.3 : 0 };
+    return climbToSeat(s.id, r.seat, tt - r.peel - r.peelDur, wander(s.id, tt) * 1.3);
   };
   for (const s of plan.skaters) {
     if (!plan.route.has(s.id)) continue;
@@ -387,8 +408,7 @@ export function introPoses(plan: IntroPlan, t: number): Map<string, IntroPose> {
       const k = keyed([{ t: S, x: from.x, z: from.z, face: from.heading }, { t: S + 3, x: door.x, z: door.z }], t);
       if (t < S + 3) { out.set(s.id, { x: k.x, y: 0, z: k.z, heading: k.heading ?? from.heading, speed: k.speed, visible: true, wave: 0, sit: false, shake: 0 }); continue; }
       if (!seat) { out.set(s.id, hidden(door)); continue; }
-      const w = clamp((t - S - 3) / .9, 0, 1), kk = smooth(w);
-      out.set(s.id, { x: lerp(door.x, seat.x, kk), y: Math.sin(Math.PI * kk) * .95 + seat.y * kk, z: lerp(door.z, seat.z, kk), heading: angLerp(from.heading, seat.heading, kk), speed: 0, visible: true, wave: 0, sit: w >= 1, shake: 0 });
+      out.set(s.id, climbToSeat(s.id, seat, t - S - 3, 0));
       continue;
     }
     const face = r.team.end > 0 ? Math.PI : 0, j = Math.max(0, r.team.lined.indexOf(s));
