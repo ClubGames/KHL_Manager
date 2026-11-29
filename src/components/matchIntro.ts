@@ -41,6 +41,11 @@ export type IntroPose = {
   /** on his bench seat */ sit: boolean;
   /** the right hand out for a handshake 0…1 (and the shake's own time) */ shake: number;
   /** walking on his skates off the ice (the tunnel, the bench floor, the officials' corridor) 0…1, skating 0 */ walk?: number;
+  /** standing about (in line, at his place): alive — the weight shifting, the blade worked on the ice, looking round 0…1 */ idle?: number;
+  /** where he looks (rad, + to his left of his heading): the man in close-up, the captains' handshake, about him */ look?: number;
+  /** tapping his stick on the ice (for a teammate in close-up, after the anthem) 0…1 */ tap?: number;
+  /** standing still for the anthem: upright, quiet 0…1 */ still?: number;
+  /** pulling up hard at the end of a brisk skate (the blades across, snow off them) 0…1 */ stop?: number;
 };
 export type IntroShot = { id: string; side: 0 | 1; kind: 'goalie' | 'captain' | 'leader'; t0: number; t1: number };
 type P2 = { x: number; z: number };
@@ -52,7 +57,10 @@ type Team = {
   order: IntroSkater[];
   /** lined up on the blue line: the starting goalie and five, the captain (also when he does not start) */
   lined: IntroSkater[];
+  /** the man who greets the officials: the captain — or, a team without one, its best starting skater for the night */
   captain: IntroSkater | null;
+  /** the real captain (his close-up is captioned so) */
+  realCaptain: IntroSkater | null;
 };
 export type IntroPlan = {
   skaters: IntroSkater[]; teams: [Team, Team];
@@ -153,12 +161,13 @@ export function planIntro(skaters: IntroSkater[]): IntroPlan {
   const walkDur = (side: 0 | 1) => tunnelWalk(side).len / INTRO_PACE.walk;
   const mk = (side: 0 | 1, walk: number): Team => {
     const order = lineup(skaters, side), end = homeEnd(skaters, side);
-    const captain = order.find(s => s.captain && !s.goalie) ?? null;
+    const realCaptain = order.find(s => s.captain && !s.goalie) ?? null;
+    const captain = realCaptain ?? [...order].filter(s => s.start && !s.goalie).sort((p, q) => (q.rating ?? 0) - (p.rating ?? 0))[0] ?? null;
     const lined = order.filter(s => s.start || s === captain);
     const out = walk + walkDur(side);
     const last = out + Math.max(0, order.length - 1) * INTRO_PACE.gap;
     const peel = last + 4.5;
-    return { side, end, walk, out, peel, arrive: peel, order, lined, captain };
+    return { side, end, walk, out, peel, arrive: peel, order, lined, captain, realCaptain };
   };
   const A = mk(1, away);
   // the home team comes through its gate a moment after the visitors have peeled off (it starts walking before that)
@@ -197,8 +206,8 @@ export function planIntro(skaters: IntroSkater[]): IntroPlan {
   let t = present;
   for (const team of [A, H]) {
     const g = team.lined.find(s => s.goalie && s.start);
-    const leader = team.lined.filter(s => !s.goalie && s !== team.captain).sort((p, q) => (q.rating ?? 0) - (p.rating ?? 0))[0];
-    const list: [IntroSkater | null | undefined, IntroShot['kind']][] = [[g, 'goalie'], [team.captain, 'captain'], [leader, 'leader']];
+    const leader = team.lined.filter(s => !s.goalie && s !== team.realCaptain).sort((p, q) => (q.rating ?? 0) - (p.rating ?? 0))[0];
+    const list: [IntroSkater | null | undefined, IntroShot['kind']][] = [[g, 'goalie'], [team.realCaptain, 'captain'], [leader, 'leader']];
     for (const [s, kind] of list) if (s) { shots.push({ id: s.id, side: team.side, kind, t0: t, t1: t + SHOT }); t += SHOT; }
   }
   const settle = t + .3;
@@ -212,25 +221,51 @@ function lapAt(r: { carousel: Path; out: number }, t: number) {
   return along(r.carousel, s);
 }
 
-/** Smooth moves through key points (x, z at time t); facing the way he skates, or `face` when standing. */
-type Key = { t: number; x: number; z: number; face?: number };
-function keyed(keys: Key[], t: number): { x: number; z: number; heading: number | null; speed: number } {
-  if (t <= keys[0].t) return { x: keys[0].x, z: keys[0].z, heading: keys[0].face ?? null, speed: 0 };
+/**
+ * Smooth moves through key points (x, z at time t); facing the way he skates, or `face` when standing. A `brisk` key
+ * is skated to the way a hockey player does it: a few hard pushes up to speed, a glide, and a hard stop on the spot
+ * (`stop` > 0 while he pulls up) — not an even ease in and out.
+ */
+type Key = { t: number; x: number; z: number; face?: number; brisk?: boolean };
+/** The brisk move's speed profile: up to speed over the first `BA` of it, the stop over the last `BB`. */
+const BA = .3, BB = .13, BAREA = 1 - (BA + BB) / 2;
+const briskAt = (u: number) => {
+  const s = u < BA ? u * u / (2 * BA) : u < 1 - BB ? BA / 2 + (u - BA) : BA / 2 + (1 - BA - BB) + (BB * BB - (1 - u) * (1 - u)) / (2 * BB);
+  const v = u < BA ? u / BA : u < 1 - BB ? 1 : (1 - u) / BB;
+  return { s: s / BAREA, v: v / BAREA };
+};
+function keyed(keys: Key[], t: number): { x: number; z: number; heading: number | null; speed: number; stop: number } {
+  if (t <= keys[0].t) return { x: keys[0].x, z: keys[0].z, heading: keys[0].face ?? null, speed: 0, stop: 0 };
   for (let i = 1; i < keys.length; i++) {
     const a = keys[i - 1], b = keys[i];
     if (t > b.t) continue;
-    const d = b.t - a.t, u = d > 0 ? (t - a.t) / d : 1, k = smooth(u);
+    const d = b.t - a.t, u = d > 0 ? (t - a.t) / d : 1;
     const len = dist(a, b);
-    if (len < .05) return { x: b.x, z: b.z, heading: b.face ?? a.face ?? null, speed: 0 };
-    const sp = len / d * 6 * u * (1 - u);
+    if (len < .05) return { x: b.x, z: b.z, heading: b.face ?? a.face ?? null, speed: 0, stop: 0 };
+    const br = b.brisk ? briskAt(u) : null, k = br ? br.s : smooth(u);
+    const sp = br ? len / d * br.v : len / d * 6 * u * (1 - u);
+    // pulling up: only from a real skate (not a step or two)
+    const stop = br && u > 1 - BB && len / d / BAREA > 2.2 ? smooth((u - (1 - BB)) / .03) * (1 - smooth((u - .985) / .015)) : 0;
     // turn into the move at its start, and to the facing at its end
     const travel = head(b.x - a.x, b.z - a.z);
     const h = u < .2 && a.face !== undefined ? angLerp(a.face, travel, u / .2) : u > .8 && b.face !== undefined ? angLerp(travel, b.face, (u - .8) / .2) : travel;
-    return { x: lerp(a.x, b.x, k), z: lerp(a.z, b.z, k), heading: h, speed: sp };
+    return { x: lerp(a.x, b.x, k), z: lerp(a.z, b.z, k), heading: h, speed: sp, stop };
   }
   const z = keys[keys.length - 1];
-  return { x: z.x, z: z.z, heading: z.face ?? null, speed: 0 };
+  return { x: z.x, z: z.z, heading: z.face ?? null, speed: 0, stop: 0 };
 }
+
+const hashOf = (id: string) => {
+  let h = 2166136261; for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 16777619);
+  // (mixed through: ids a character apart get far-apart rhythms)
+  h ^= h >>> 16; h = Math.imul(h, 2246822507); h ^= h >>> 13; h = Math.imul(h, 3266489909); h ^= h >>> 16;
+  return (h >>> 0) / 4294967296;
+};
+const angDiff = (a: number, b: number) => { let d = b - a; while (d > Math.PI) d -= Math.PI * 2; while (d < -Math.PI) d += Math.PI * 2; return d; };
+/** Standing about, his eyes wander: slow, now this way, now that (each man his own way). */
+const wander = (id: string, t: number) => { const h = hashOf(id) * 6.283; return .55 * Math.sin(t * .29 + h) * (.6 + .4 * Math.sin(t * .11 + h * 1.7)); };
+/** Where to look from (x, z) facing `heading` to see `p` (rad, clamped to what the neck and shoulders turn). */
+const lookAt = (x: number, z: number, heading: number, p: P2) => clamp(angDiff(heading, head(p.x - x, p.z - z)), -1.2, 1.2);
 
 /** The captains' greeting (s from `plan.t.hands`): they skate to the officials' zone, shake hands with the referee on
  *  their side, then with the other one (crossing, one behind the other), then with each other there; back into line. */
@@ -250,11 +285,11 @@ function handshake(plan: IntroPlan) {
     const via: Key[] = e > 0 ? [{ t: ta + S.shake + S.cross * .5, x: (first.x + second.x) / 2, z: first.z - 1.1 }] : [];
     // they meet a step back from the referees, on the side each crossed to
     const meet = { x: second.x > 0 ? .45 : -.45, z: second.z - 1 }, mf = meet.x > 0 ? Math.PI : 0;
-    return [{ t: t0, ...sp, face: f }, { t: ta, ...first, face: up }, { t: ta + S.shake, ...first, face: up }, ...via,
+    return [{ t: t0, ...sp, face: f }, { t: ta, ...first, face: up, brisk: true }, { t: ta + S.shake, ...first, face: up }, ...via,
       { t: tb, ...second, face: up }, { t: tb + S.shake, ...second, face: up }, { t: tc, ...meet, face: mf }, { t: te, ...meet, face: mf },
       // back to their sides of the ice: past each other, one nearer the boards
       ...(e > 0 ? [{ t: te + .8, x: meet.x, z: meet.z - 1.45 }, { t: te + 2.1, x: -meet.x * 3.3, z: meet.z - 1.45 }] : [{ t: te + .8, ...meet }, { t: te + 2.1, x: -meet.x * 3.3, z: meet.z + .15 }]),
-      { t: te + S.back, ...sp, face: f }];
+      { t: te + S.back, ...sp, face: f, brisk: true }];
   };
   const bell = (a: number, b: number, t: number) => (t > a && t < b ? Math.sin(Math.PI * smooth((t - a) / (b - a))) : 0);
   const shakes = (t: number) => bell(ta + .1, ta + S.shake - .1, t) + bell(tb + .1, tb + S.shake - .1, t) + bell(tc + .1, tc + S.shake - .1, t);
@@ -269,6 +304,32 @@ export function introPoses(plan: IntroPlan, t: number): Map<string, IntroPose> {
   const hs = handshake(plan);
   const S = plan.t.settle;
   const hidden = (p: P2): IntroPose => ({ x: p.x, y: 0, z: p.z, heading: Math.PI / 2, speed: 0, visible: false, wave: 0, sit: false, shake: 0 });
+  const T = plan.t;
+  /**
+   * In line he is not a statue: the weight shifts, the blade works the ice, the eyes wander — onto the captains
+   * greeting the officials, onto a teammate in close-up (the stick tapped on the ice for him); still for the anthem,
+   * the sticks tapped when it ends.
+   */
+  const alive = (s: IntroSkater, team: Team, at: P2, heading: number, tt: number, mine: boolean): Pick<IntroPose, 'idle' | 'look' | 'tap' | 'still'> => {
+    const idle = smooth((tt - (plan.route.get(s.id)!.peel + plan.route.get(s.id)!.peelDur)) / 1.2);
+    const still = smooth((tt - T.anthem - .2) / .8) * (1 - smooth((tt - T.posts + .3) / .6));
+    let look = wander(s.id, tt), tap = 0;
+    const shot = plan.shots.find(x => tt >= x.t0 && tt < x.t1);
+    if (shot && !mine && shot.side === s.side) {
+      // a teammate in close-up: eyes on him, the stick tapped on the ice
+      const who = plan.skaters.find(x => x.id === shot.id)!, r = plan.route.get(who.id)!;
+      const wp = who.goalie && who.start ? { x: who.x, z: who.z } : r.spot ?? { x: who.x, z: who.z };
+      look = lookAt(at.x, at.z, heading, wp);
+      tap = Math.sin(Math.PI * smooth((tt - shot.t0 - .3) / (shot.t1 - shot.t0 - .4)));
+    } else if (hs && tt >= T.hands && tt < hs.te + 1.5) {
+      // the captains greeting the officials and each other
+      const own = team.side === 0 ? hs.capH : hs.capA, c = keyed(own, tt);
+      look = lookAt(at.x, at.z, heading, c);
+    }
+    // the anthem over: a few taps of the sticks on the ice
+    if (tt >= T.posts - .2 && tt < T.posts + 1.6) tap = Math.max(tap, Math.sin(Math.PI * smooth((tt - T.posts + .2) / 1.8)) * (hashOf(s.id) < .8 ? 1 : 0));
+    return { idle, look: look * (1 - still), tap: tap * (1 - still), still };
+  };
   // before the settle: the entrance itself
   const before = (s: IntroSkater, tt: number): IntroPose => {
     const r = plan.route.get(s.id)!, team = r.team;
@@ -282,7 +343,7 @@ export function introPoses(plan: IntroPlan, t: number): Map<string, IntroPose> {
     // the captains greet the officials in their zone and each other
     if (hs && (s.id === hs.ids[0] || s.id === hs.ids[1]) && tt >= plan.t.hands) {
       const k = keyed(s.id === hs.ids[0] ? hs.capH : hs.capA, tt);
-      return { x: k.x, y: 0, z: k.z, heading: k.heading ?? faceIn, speed: k.speed, visible: true, wave: 0, sit: false, shake: hs.shakeCaps(tt) };
+      return { x: k.x, y: 0, z: k.z, heading: k.heading ?? faceIn, speed: k.speed, visible: true, wave: 0, sit: false, shake: hs.shakeCaps(tt), stop: k.stop, idle: k.speed < .3 ? 1 : 0, look: 0 };
     }
     if (tt < r.peel) {
       const p = lapAt(r, tt), u = tt - r.out;
@@ -298,20 +359,21 @@ export function introPoses(plan: IntroPlan, t: number): Map<string, IntroPose> {
     if (r.spot) {
       // after the anthem the starting goalie skates to his net
       if (s.goalie && s.start && tt >= plan.t.posts) {
-        const k = keyed([{ t: plan.t.posts, x: p.x, z: p.z, face: faceIn }, { t: plan.t.posts + INTRO_TIMES.posts - .3, x: s.x, z: s.z, face: faceIn }], tt);
-        return { x: k.x, y: 0, z: k.z, heading: k.heading ?? faceIn, speed: k.speed, visible: true, wave: 0, sit: false, shake: 0 };
+        const k = keyed([{ t: plan.t.posts, x: p.x, z: p.z, face: faceIn }, { t: plan.t.posts + INTRO_TIMES.posts - .3, x: s.x, z: s.z, face: faceIn, brisk: true }], tt);
+        const there = tt >= plan.t.posts + INTRO_TIMES.posts - .3;
+        return { x: k.x, y: 0, z: k.z, heading: k.heading ?? faceIn, speed: k.speed, visible: true, wave: 0, sit: false, shake: 0, stop: k.stop, idle: there ? 1 : 0, look: there ? wander(s.id, tt) * .6 : 0 };
       }
       // in line, facing centre ice; a nod and the stick up in his close-up
       const shot = plan.shots.find(x => x.id === s.id && tt >= x.t0 && tt < x.t1);
       const wave = shot ? Math.sin(Math.PI * smooth((tt - shot.t0 - .5) / 1.6)) * .45 : 0;
-      const k = clamp((tt - r.peel - r.peelDur) / .6, 0, 1);
-      return { x: p.x, y: 0, z: p.z, heading: angLerp(head(p.dx, p.dz), faceIn, k), speed: 0, visible: true, wave: Math.max(0, wave), sit: false, shake: 0 };
+      const k = clamp((tt - r.peel - r.peelDur) / .6, 0, 1), heading = angLerp(head(p.dx, p.dz), faceIn, k);
+      return { x: p.x, y: 0, z: p.z, heading, speed: 0, visible: true, wave: Math.max(0, wave), sit: false, shake: 0, ...alive(s, team, p, heading, tt, !!shot) };
     }
     // a reserve: over the boards onto his seat (or out through the gate)
     if (!r.seat) return hidden(p);
     const w = clamp((tt - r.peel - r.peelDur) / .9, 0, 1), k = smooth(w);
     const x = lerp(p.x, r.seat.x, k), z = lerp(p.z, r.seat.z, k), y = Math.sin(Math.PI * k) * .95 + r.seat.y * k;
-    return { x, y, z, heading: angLerp(Math.atan2(-(r.seat.z - p.z), r.seat.x - p.x), r.seat.heading, k * k), speed: w < 1 ? 1.5 : 0, visible: true, wave: 0, sit: w >= 1, shake: 0 };
+    return { x, y, z, heading: angLerp(Math.atan2(-(r.seat.z - p.z), r.seat.x - p.x), r.seat.heading, k * k), speed: w < 1 ? 1.5 : 0, visible: true, wave: 0, sit: w >= 1, shake: 0, look: w >= 1 ? wander(s.id, tt) * 1.3 : 0 };
   };
   for (const s of plan.skaters) {
     if (!plan.route.has(s.id)) continue;
@@ -331,8 +393,9 @@ export function introPoses(plan: IntroPlan, t: number): Map<string, IntroPose> {
     }
     const face = r.team.end > 0 ? Math.PI : 0, j = Math.max(0, r.team.lined.indexOf(s));
     const dur = clamp(dist(from, s) / 3.8, 2.6, 4.4);
-    const k = keyed([{ t: S + j * .07, x: from.x, z: from.z, face: from.heading }, { t: S + j * .07 + dur, x: s.x, z: s.z, face }], t);
-    out.set(s.id, { x: k.x, y: 0, z: k.z, heading: k.heading ?? face, speed: k.speed, visible: true, wave: 0, sit: false, shake: 0 });
+    const k = keyed([{ t: S + j * .07, x: from.x, z: from.z, face: from.heading }, { t: S + j * .07 + dur, x: s.x, z: s.z, face, brisk: true }], t);
+    const there = t >= S + j * .07 + dur;
+    out.set(s.id, { x: k.x, y: 0, z: k.z, heading: k.heading ?? face, speed: k.speed, visible: true, wave: 0, sit: false, shake: 0, stop: k.stop, idle: there ? smooth((t - S - j * .07 - dur) / .8) : from.idle && t < S + j * .07 + .2 ? from.idle : 0, look: there ? wander(s.id, t) * .5 : 0 });
   }
   return out;
 }
