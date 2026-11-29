@@ -400,6 +400,8 @@ export interface RinkTick {
   to?: { side: Side; left: number } | null; tol?: [boolean, boolean];
   /** the units on the ice in words (lineOn) */
   lines?: [string, string];
+  /** a shootout (kind 'so'): the attempts so far and who is up (the guest's strip and HUD read them) */
+  so?: { at: SoAttempt[]; st: NonNullable<PlayRink['shootout']> };
 }
 
 /** One human at the controls (see PlayRink.seats). */
@@ -517,6 +519,7 @@ export class PlayRink {
   /** The shootout: the series score, the next shooter (null: decided) and whether an attempt is under way. */
   get shootout(): { so: [number, number]; next: { side: Side; round: number; shooter: string | null } | null; live: { side: Side; shooter: string; round: number } | null } | null {
     if (this.opts.kind !== 'so') return null;
+    if (this.mirror) return this.remote?.so?.st ?? { so: soTally(this.soAttempts), next: null, live: null };
     const next = this.ps && !this.ps.live ? { side: this.ps.side, round: this.ps.round ?? 1, shooter: this.ps.shooter.id } : null;
     const live = this.ps?.live ? { side: this.ps.side, shooter: this.ps.shooter.id, round: this.ps.round ?? 1 } : null;
     return { so: soTally(this.soAttempts), next, live };
@@ -681,7 +684,7 @@ export class PlayRink {
   /* ---------------- online ---------------- */
   /** The guest's copy of the host's rink: frames are streamed in (ingest), nothing is simulated here. */
   mirror = false;
-  private remote: Pick<RinkTick, 'hud' | 'aim' | 'men' | 'boxed' | 'delayed' | 'to' | 'lines'> | null = null;
+  private remote: Pick<RinkTick, 'hud' | 'aim' | 'men' | 'boxed' | 'delayed' | 'to' | 'lines' | 'so'> | null = null;
   /** how far the host's ticks have got: the last frame sent, and plays / releases / goals by running count */
   private sent = { tau: -1, plays: 0, releases: 0, clips: 0 };
   private playN = 0;
@@ -715,6 +718,7 @@ export class PlayRink {
       frames, plays, releases, clips, wind, tau: this.tau, clock: this.clock, mode: this.mode, score: [this.score[0], this.score[1]], shots: [this.shots[0], this.shots[1]],
       pulled: [this.pulled[0], this.pulled[1]], men: this.men(), boxed: this.boxed(), delayed: this.delayed, hud: this.hud(seat), aim: this.aimMarker(seat),
       to: this.timeoutNow(), tol: [this.timeoutLeft[0], this.timeoutLeft[1]], lines: [this.lineOn(0), this.lineOn(1)],
+      ...(this.opts.kind === 'so' ? { so: { at: this.soAttempts.map(a => ({ ...a })), st: this.shootout! } } : {}),
     };
   }
   /** The guest: the host's tick into this copy. */
@@ -734,7 +738,9 @@ export class PlayRink {
       if (w) a.act = { k: 'windup', t0: w.t0, what: w.what };
       else if (a.act?.k === 'windup') a.act = null;
     }
-    this.remote = { hud: t.hud, aim: t.aim, men: t.men, boxed: t.boxed, delayed: t.delayed, to: t.to ?? null, lines: t.lines };
+    this.remote = { hud: t.hud, aim: t.aim, men: t.men, boxed: t.boxed, delayed: t.delayed, to: t.to ?? null, lines: t.lines, so: t.so };
+    // the shootout's series as the host has it
+    if (t.so) this.soAttempts.splice(0, this.soAttempts.length, ...t.so.at);
     if (t.tol) this.timeoutLeft = [t.tol[0], t.tol[1]];
   }
   /** Skaters per side right now (in the box ones excluded, an extra attacker included). */

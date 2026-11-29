@@ -4,7 +4,7 @@
 import type { GameEvent, Lineup, Player } from '../types';
 import type { PadState, PenaltyClock, PlayOut, RinkFrame, RinkTick, Side } from '../game/playRink';
 
-export const PROTO = 2;
+export const PROTO = 3;
 /** TCP port of the host's game; the UDP port its «game here» beacons go to (see lan.ts). */
 export const LAN_PORT = 47810;
 export const BEACON_PORT = 47811;
@@ -62,7 +62,10 @@ export interface MatchView {
 
 /** The options the host built the period's rink with (the guest builds its copy from the same). */
 export interface BlockInit {
-  kind: 'reg' | 'ot3' | 'ot5';
+  /** a period, an overtime — or the shootout played on the ice (each player takes his own team's attempts) */
+  kind: 'reg' | 'ot3' | 'ot5' | 'so';
+  /** the shootout: each side's shooters in order */
+  so?: { order: [string[], string[]] };
   flip: boolean;
   period: number;
   score: [number, number];
