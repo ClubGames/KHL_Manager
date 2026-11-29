@@ -11,6 +11,7 @@ import type { ReleaseKind } from './replayMotion';
 import type { LiveMove, LiveStance } from '../game/rinkPlayback';
 import type { FallKind, FallState } from './fallMotion';
 import { NO_GAIT, type Gait, type SkateStyle } from './skateGait';
+import { BLADE, bakeColors, bladeGeometry, shaftGeometry, stickLook } from './stickModel';
 
 /**
  * Rigged 3D hockey players for the goal replay. One skinned template is loaded once and cloned per
@@ -151,6 +152,13 @@ const Y = new T.Vector3(0, 1, 0), X = new T.Vector3(1, 0, 0), Z = new T.Vector3(
 const _t1 = new T.Quaternion(), _t2 = new T.Quaternion(), _q2 = new T.Quaternion();
 const LIFT = .06; // skate blade height: the rig stands on its blades
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+/** How far apart a skater's hands are on the shaft (m): no closer, no further, the natural gap (the rig's arms are short:
+ *  a hand further down could not get to the shaft with the blade out in front). */
+const GRIP = { near: .16, far: .5, gap: .3 } as const;
+/** The steepest a skater's stick is held in both hands with the blade on the ice (the sine of its rise: ~51°). */
+const STICK_FIT_RISE = .78;
+/** From the wrist to the middle of the fist round the shaft (m). */
+const FIST = .07;
 /** The steepest a skater's stick stands with its blade on the ice (the sine of the shaft's rise): the knob about waist high. */
 const STICK_MAX_RISE = .7;
 const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
@@ -242,6 +250,10 @@ export class PlayerFigure {
   /** the shaft's flex this frame (m at its middle) and the bow its geometry has now; its straight vertices */
   private flex = 0; private bent = 0; private shaftRest?: Float32Array;
   private stickLength: number;
+  /** the modelled skater's stick (stickModel.ts): the blade stood upright on the ice, its face square to the shaft's lie */
+  private stickModel = false;
+  /** an arm's reach (shoulder to wrist, straight) */
+  private armLen = .56;
   /** a skater's gloves (each on its hand), his helmet and the hair under it (shown with the helmet off) */
   private gloveGrp: Partial<Record<'L' | 'R', T.Group>> = {};
   private helmet: T.Object3D; private hair: T.Object3D | null = null;
@@ -283,6 +295,7 @@ export class PlayerFigure {
     // Gloved fists: the base model's open hands are shrunk inside the gloves.
     this.bones.HandL.scale.setScalar(.6); this.bones.HandR.scale.setScalar(.6);
     this.rig.updateMatrixWorld(true);
+    { const p = (n: string) => this.bones[n].getWorldPosition(new T.Vector3()); this.armLen = p('UpperArmL').distanceTo(p('LowerArmL')) + p('LowerArmL').distanceTo(p('HandL')); }
     const glove = std(kit.glove), steel = std('#c9d6de', { metalness: .7, roughness: .3 });
     const trim = std(kit.trim), black = std('#111418', { roughness: .5 });
     const geo = <G extends T.BufferGeometry>(g: G) => { this.owned.geometries.push(g); return g; };
@@ -335,8 +348,18 @@ export class PlayerFigure {
     if (kit.crest) { const crest = part(chest, new T.PlaneGeometry(.19, .19), kit.crest, 0, kit.goalie ? -.02 : -.08, kit.goalie ? .26 : .19); crest.castShadow = false; crest.rotation.x = -.12; }
     // Stick (character space, not bone-attached: the hands are solved onto it).
     this.stickLength = kit.goalie ? 1.32 : 1.48;
-    this.shaft = part(this.root, new T.CylinderGeometry(.016, .016, 1, 6, 6), black);
-    this.blade = part(this.root, kit.goalie ? new T.BoxGeometry(.38, .09, .02) : new T.BoxGeometry(.31, .065, .018), black);
+    if (kit.goalie || kit.official) {
+      this.shaft = part(this.root, new T.CylinderGeometry(.016, .016, 1, 6, 6), black);
+      this.blade = part(this.root, kit.goalie ? new T.BoxGeometry(.38, .09, .02) : new T.BoxGeometry(.31, .065, .018), black);
+    } else {
+      // a skater's own stick (stickModel.ts): the composite shaft with its graphic and the taped knob, the curved blade taped
+      const look = stickLook(`${kit.number}|${kit.name ?? ''}|${kit.jersey}`);
+      // (one vertex-coloured material: a draw call each for the shaft and the blade, as the plain stick had)
+      const stickM = own(new T.MeshStandardMaterial({ vertexColors: true, roughness: .5, side: T.DoubleSide }));
+      this.shaft = part(this.root, bakeColors(shaftGeometry(this.stickLength), [look.shaft, look.graphic, look.knob]), stickM);
+      this.blade = part(this.root, bakeColors(bladeGeometry(this.hand > 0 ? -1 : 1), [look.shaft, look.tape]), stickM);
+      this.stickModel = true;
+    }
     if (kit.goalie) this.paddle = part(this.root, new T.BoxGeometry(.08, .62, .025), black);
     if (kit.official) this.shaft.visible = this.blade.visible = false;
     this.rig.updateMatrixWorld(true);
@@ -466,7 +489,7 @@ export class PlayerFigure {
   }
 
   /** Places the stick (heel on/near the ice, shaft towards `top`) and returns the two grip points. */
-  private stick(heel: T.Vector3, top: T.Vector3, toeSign = 1, xSign = toeSign) {
+  private stick(heel: T.Vector3, top: T.Vector3, toeSign = 1, xSign = toeSign, solve = false) {
     // the blade never into the ice (a man down: his own frame is tipped over, his own 'down' is not the ice's)
     const tipped = !this.kit.goalie && !this.kit.official && _up.set(0, 1, 0).applyQuaternion(this.root.getWorldQuaternion(_pq)).y < .97;
     if (tipped) {
@@ -482,17 +505,20 @@ export class PlayerFigure {
     let choke = 0;
     // a skater's stick never stands up straight with the blade on the ice (the knob — and the top hand on it — would
     // go up over his head): a puck in close to his skates, the shaft keeps its lie and the top hand goes out to the side
-    // by his hip (toward the top hand's side), the stick angled across him, and both hands slide down the shaft (he
-    // chokes up on it, the knob sticking out past the top hand)
+    // by his hip (toward the top hand's side — out to the side, not back behind him: the knob back by his hip put the
+    // shaft through his body and between his legs), the stick angled across him, and both hands slide down the shaft
+    // (he chokes up on it, the knob sticking out past the top hand)
     if (!this.kit.goalie && !this.kit.official && heel.y < .3 && dir.y > STICK_MAX_RISE) {
       const u = clamp01((dir.y - STICK_MAX_RISE) / .15), hx = dir.x, hz = dir.z, hl = Math.hypot(hx, hz);
-      const sx = this.hand * .6, sz = -.8;
+      const sx = this.hand * .92, sz = -.38;
       let nx = (hl > 1e-4 ? hx / hl : sx) * (1 - u) + sx * u, nz = (hl > 1e-4 ? hz / hl : sz) * (1 - u) + sz * u;
       const nl = Math.hypot(nx, nz) || 1, flat = Math.sqrt(1 - STICK_MAX_RISE * STICK_MAX_RISE);
       nx /= nl; nz /= nl;
       dir.set(nx * flat, STICK_MAX_RISE, nz * flat);
       choke = u;
     }
+    // where the hands go on it (a skater holding it: the stick clear of his body and legs, each hand where its arm gets)
+    const fit = solve && !this.kit.goalie && !this.kit.official ? this.fitStick(heel, dir, L * .97) : null;
     this.shaft.position.copy(heel).addScaledVector(dir, L / 2); this.shaft.quaternion.setFromUnitVectors(Y, dir); this.shaft.scale.set(1, L, 1);
     // the flex: the shaft bowed back (its middle behind the line from the blade to the hands)
     const bow = vec(0, 0, -1).addScaledVector(dir, dir.z); if (bow.lengthSq() < 1e-4) bow.set(1, 0, 0); bow.normalize();
@@ -501,14 +527,153 @@ export class PlayerFigure {
     let toe = vec(-flat.z, 0, flat.x); if (toe.z * toeSign < 0 || (Math.abs(toe.z) < .05 && toe.x * xSign < 0)) toe.negate();
     // (tipped over: the blade flat on the ice — its toe across the shaft in the ice's plane, the same way round)
     if (tipped) { const upL = _up.set(0, 1, 0).applyQuaternion(this.root.getWorldQuaternion(_pq).invert()), t2 = dir.clone().cross(upL); if (t2.lengthSq() > 1e-4) { t2.normalize(); toe = t2.dot(toe) < 0 ? t2.negate() : t2; } }
-    const half = this.kit.goalie ? .17 : .14;
+    const half = this.kit.goalie ? .17 : this.stickModel ? BLADE.len / 2 - .01 : .14, bh = this.stickModel ? BLADE.hHeel / 2 : .035;
     this.blade.position.copy(heel).addScaledVector(toe, half);
     // (its middle a blade's height up off the ice — the ice's up, in his frame)
-    if (!tipped) this.blade.position.y = Math.max(heel.y, 0) + .035;
-    else this.blade.position.addScaledVector(_up.set(0, 1, 0).applyQuaternion(this.root.getWorldQuaternion(_pq).invert()), .035);
-    this.blade.quaternion.setFromUnitVectors(X, toe);
+    const iceUp = tipped ? _up.set(0, 1, 0).applyQuaternion(this.root.getWorldQuaternion(_pq).invert()).clone() : Y;
+    if (!tipped) this.blade.position.y = Math.max(heel.y, 0) + bh;
+    else this.blade.position.addScaledVector(iceUp, bh);
+    if (this.stickModel) {
+      // stood upright: along the toe, its height the ice's up (square to the toe), the face across — a frame, not the
+      // least turn from its own x (which rolled the blade over onto its face as the stick swung round)
+      const bx = toe.clone().normalize(), by = iceUp.clone().addScaledVector(bx, -iceUp.dot(bx));
+      if (by.lengthSq() < 1e-4) by.copy(dir).addScaledVector(bx, -dir.dot(bx));
+      by.normalize();
+      this.blade.quaternion.setFromRotationMatrix(_m0.makeBasis(bx, by, bx.clone().cross(by)));
+    } else this.blade.quaternion.setFromUnitVectors(X, toe);
     if (this.paddle) { this.paddle.position.copy(heel).addScaledVector(dir, .36); this.paddle.quaternion.copy(this.shaft.quaternion); }
-    return { top: heel.clone().addScaledVector(dir, L * (this.kit.goalie ? .6 : .97 - .26 * choke)), low: heel.clone().addScaledVector(dir, L * (.6 - .14 * choke)).addScaledVector(bow, this.flex * Math.sin(Math.PI * .6)), dir };
+    if (fit) return { top: heel.clone().addScaledVector(dir, fit.top), low: heel.clone().addScaledVector(dir, fit.low).addScaledVector(bow, this.flex * Math.sin(Math.PI * fit.low / L)), dir, lowFree: fit.lowFree };
+    return { top: heel.clone().addScaledVector(dir, L * (this.kit.goalie ? .6 : .97 - .26 * choke)), low: heel.clone().addScaledVector(dir, L * (.6 - .14 * choke)).addScaledVector(bow, this.flex * Math.sin(Math.PI * .6)), dir, lowFree: 0 };
+  }
+
+  /**
+   * A skater's stick in his hands (character space; `dir` is turned in place): first out of his body — the shaft
+   * never through the torso, the thighs or the shins (turned about the blade's heel just clear of them) — then where
+   * the hands go on it: the top hand as high up the shaft as its arm gets (up to `topMax` from the heel: on the knob,
+   * or choked down it, the knob sticking out past the glove), the shaft swung in toward that shoulder if it cannot get
+   * to it at all; the bottom hand 16–50 cm further down, where its arm gets (a natural 30 cm if it can), and off the
+   * stick altogether (`lowFree` 0…1) when it is out of its reach — a stretch, a poke — rather than a stiff arm
+   * pointing at it.
+   */
+  private fitStick(heel: T.Vector3, dir: T.Vector3, topMax: number): { top: number; low: number; lowFree: number } {
+    this.rig.updateMatrixWorld(true);
+    const P = (n: string) => this.root.worldToLocal(this.bones[n].getWorldPosition(new T.Vector3()));
+    const L = this.stickLength, R = this.armLen * .99 + FIST; // (to the fist's middle on the shaft, not the wrist)
+    const topSd = this.hand > 0 ? 'L' : 'R', lowSd = this.hand > 0 ? 'R' : 'L';
+    const sT = P('UpperArm' + topSd), sL = P('UpperArm' + lowSd);
+    // the body: the torso, the thighs, the shins (capsules: bone to bone, radius)
+    const chest = P('Chest'), caps: [T.Vector3, T.Vector3, number][] = [[P('Hips'), chest, .17], [chest, P('Neck'), .15]];
+    for (const sd of ['L', 'R']) { const k = P('LowerLeg' + sd); caps.push([P('UpperLeg' + sd), k, .095], [k, P('Foot' + sd), .07]); }
+    const seg = new T.Vector3(), tmp = new T.Vector3();
+    // closest points between the shaft (heel + dir·t, t in [a, b]) and a capsule's axis: [shaft t, distance, push]
+    const near = (a0: number, b0: number, c: [T.Vector3, T.Vector3, number]) => {
+      let best = { t: a0, d: 1e9, push: new T.Vector3() };
+      const ax = seg.copy(c[1]).sub(c[0]), al = ax.lengthSq();
+      for (let i = 0; i <= 16; i++) {
+        const t = a0 + (b0 - a0) * i / 16, p = heel.clone().addScaledVector(dir, t);
+        const u = al > 1e-6 ? clamp01(tmp.copy(p).sub(c[0]).dot(ax) / al) : 0, q = c[0].clone().addScaledVector(ax, u), d = p.distanceTo(q);
+        if (d < best.d) best = { t, d, push: p.sub(q) };
+      }
+      return best;
+    };
+    const swing = (t: number, by: T.Vector3) => { const p = heel.clone().addScaledVector(dir, t).add(by); dir.copy(p.sub(heel).normalize()); };
+    const reach = (s: T.Vector3) => { const rel = s.clone().sub(heel), pr = rel.dot(dir); return { rel, pr, perp: Math.sqrt(Math.max(0, rel.lengthSq() - pr * pr)) }; };
+    // (where the hands are meant to go on it: the top hand's point, the bottom hand a natural gap below it) — with the
+    // knob end up, the top hand no higher than a hand's breadth under his chest (a steep stick: he chokes down it, the
+    // knob sticking up past the glove, rather than holding it up by his face; a shot's release the same)
+    const capY = sT.y - .26;
+    const capT = (t: number) => (dir.y > .15 && heel.y + dir.y * t > capY ? Math.max(L * .5, (capY - heel.y) / dir.y) : t);
+    let tT = capT(topMax);
+    const pull = (t: number, sh: T.Vector3, k: number) => {
+      const p = heel.clone().addScaledVector(dir, t), d = p.distanceTo(sh);
+      if (d <= R * k) return t;
+      const q = sh.clone().add(p.sub(sh).setLength(R * k));
+      dir.copy(q.clone().sub(heel).normalize());
+      return q.distanceTo(heel);
+    };
+    const settle = (from: number) => { for (let pass = from; pass < 4; pass++) {
+      // the two hands' points on the shaft within their shoulders' reach — the top hand's (the shaft swung in toward
+      // its shoulder, the hand sliding along it), then the bottom hand's a natural gap below (the blade stays where it
+      // is: the shaft stands up, or comes across, a little)
+      if (pass < 3) {
+        { const p = heel.clone().addScaledVector(dir, tT), d = p.distanceTo(sT); if (d < R * .6) tT = Math.max(L * .5, tT - (R * .6 - d)); }
+        tT = capT(Math.max(L * .5, Math.min(topMax, pull(tT, sT, .94))));
+        tT = capT(Math.max(L * .5, Math.min(topMax, pull(tT - GRIP.gap, sL, .92) + GRIP.gap)));
+      }
+      // never stood up straight with the blade on the ice (a wrist shot's drag in by the back skate pulled the knob up
+      // past his face): no steeper than STICK_FIT_RISE, the top swung out the way it leans (out to the top hand's side,
+      // a little forward, when it stands straight up) — the hands choke down it, or the bottom one lets go
+      if (heel.y < .7 && dir.y > STICK_FIT_RISE) {
+        let hx = dir.x, hz = dir.z; const hl = Math.hypot(hx, hz);
+        if (hl < .12) { const w = hl / .12; hx = hx * w + this.hand * .8 * (1 - w); hz = hz * w + .3 * (1 - w); }
+        const n = Math.hypot(hx, hz) || 1, fl = Math.sqrt(1 - STICK_FIT_RISE * STICK_FIT_RISE);
+        dir.set(hx / n * fl, STICK_FIT_RISE, hz / n * fl);
+      }
+      // out of the body (the blade's own end of it, by his skates, does not count: it is on the ice beside them): the
+      // legs pushed off the way it is already off them; the torso always in front of him — a stick across the body to
+      // behind it (the knob back by the far hip) comes round in front of his stomach and chest, never through them
+      for (let k = 0; k < (pass === 3 ? 2 : 1); k++) for (let ci = caps.length - 1; ci >= 0; ci--) {
+        const c = caps[ci], n = near(.12, topMax + .04, c), need = c[2] + .03 - n.d;
+        if (need <= 0) continue;
+        if (ci < 2) {
+          const p = heel.clone().addScaledVector(dir, n.t), q = p.clone().sub(n.push), side = Math.abs(p.x - q.x);
+          const fwd = q.z - p.z + Math.sqrt(Math.max(0, (c[2] + .03) ** 2 - side * side));
+          if (fwd > 0) {
+            const by = vec(0, 0, fwd); by.addScaledVector(dir, -by.dot(dir)); if (by.z > .02) by.multiplyScalar(fwd / by.z);
+            // (the last time round, not when that would stand it up past STICK_FIT_RISE — the blade out in front of him,
+            // the knob would come up by his face: round his side instead, the top hand's, by the hip)
+            const to = heel.clone().addScaledVector(dir, n.t).add(by).sub(heel).normalize();
+            if (pass === 3 && heel.y < .7 && to.y > STICK_FIT_RISE + .02) {
+              const sg = side > .02 ? Math.sign(p.x - q.x) : this.hand;
+              swing(n.t, vec(sg * (c[2] + .03 - side), -.02, 0)); continue;
+            }
+            swing(n.t, by); continue;
+          }
+        }
+        // pushed out the way it is already off the axis (forward when it runs right through it)
+        const push = n.push.lengthSq() > 1e-6 ? n.push.normalize() : vec(0, 0, 1);
+        push.addScaledVector(dir, -push.dot(dir)); if (push.lengthSq() < 1e-6) push.set(0, 0, 1); push.normalize();
+        swing(n.t, push.multiplyScalar(need));
+      }
+    } };
+    settle(0);
+    // the top hand: as high as it gets (no higher than topMax, no lower than half way down) — and no higher than lets the
+    // bottom hand onto the shaft below it (GRIP)
+    const place = () => {
+    const rt = reach(sT), ht = Math.sqrt(Math.max(0, R * R - rt.perp * rt.perp));
+    const rl = reach(sL), hl = rl.perp < R ? Math.sqrt(R * R - rl.perp * rl.perp) : -1;
+    // the window for the top hand: its own arm's reach, and a bottom hand's place GRIP below it within the other's
+    let top = Math.min(capT(topMax), rt.perp < R ? rt.pr + ht : rt.pr);
+    let floor = rt.perp < R ? rt.pr - ht : -1e9;
+    if (hl >= 0) { top = Math.min(top, rl.pr + hl + GRIP.far); floor = Math.max(floor, rl.pr - hl + GRIP.near); }
+    // (not tucked in at his shoulder, the elbow folded flat: down the shaft to a little way off it — unless that takes
+    // the bottom hand off the stick)
+    const h6 = rt.perp < R * .6 ? Math.sqrt(R * R * .36 - rt.perp * rt.perp) : -1;
+    if (h6 >= 0 && top > rt.pr - h6 && top < rt.pr + h6 && rt.pr - h6 >= floor) top = rt.pr - h6;
+    top = Math.max(L * .5, top);
+    const lo = top - GRIP.far, hi = top - GRIP.near;
+    if (hl >= 0) {
+      const a = Math.max(lo, rl.pr - hl), b = Math.min(hi, rl.pr + hl);
+      if (a <= b) return { top, low: Math.max(a, Math.min(b, top - GRIP.gap)), lowFree: 0 };
+    }
+    // out of its reach: the nearest it gets, and how far short (the hand lets go of it)
+    const low = Math.max(lo, Math.min(hi, rl.pr)), short = heel.clone().addScaledVector(dir, low).distanceTo(sL) - R;
+    return { top, low, lowFree: smooth(clamp01(short / .12)) };
+    };
+    const first = place();
+    if (first.lowFree <= 0) return first;
+    // the bottom hand short of it: the shaft swung in to that hand's shoulder too and cleared of the body again —
+    // kept if the hand gets onto it then and the top one still does (a wrist shot's drag, a stride's reach)
+    const keep = dir.clone();
+    let best = first, bestDir = keep.clone();
+    for (const k of [.9, .84, .78]) {
+      tT = best.top; pull(best.top - GRIP.gap, sL, k); settle(3);
+      const again = place(), rtA = reach(sT);
+      const clear = caps.every(c => near(.12, topMax + .04, c).d > c[2] + .02);
+      if (again.lowFree < best.lowFree && rtA.perp < R && clear) { best = again; bestDir = dir.clone(); if (best.lowFree <= 0) break; }
+    }
+    dir.copy(bestDir);
+    return best;
   }
   /** Bows the shaft by `amount` (m at its middle) along `dirLocal` (the shaft's own frame); straight again at 0. */
   private bend(amount: number, dirLocal: T.Vector3) {
@@ -542,11 +707,68 @@ export class PlayerFigure {
   /** Mirror a character-space point across the body (left ↔ right) for a figure of the other hand. */
   private mir(v: T.Vector3) { if (this.hand < 0) v.x = -v.x; return v; }
 
-  /** Both hands on the stick: the top hand on the knob, the other one lower down (sides swap with the hand). */
+  /**
+   * Both hands on the stick: the top hand on the knob (or choked down the shaft), the other one lower down (sides swap
+   * with the hand) — each where its arm gets (fitStick), the gloves wrapped round the shaft; the bottom hand off it,
+   * down by his side, when the stick is out of its reach.
+   */
   private grip(heel: T.Vector3, top: T.Vector3, topPole: T.Vector3, lowPole: T.Vector3, toeSign = 1) {
-    const g = this.stick(this.mir(heel), this.mir(top), toeSign, toeSign * this.hand);
+    const g = this.stick(this.mir(heel), this.mir(top), toeSign, toeSign * this.hand, true);
     this.mir(topPole); this.mir(lowPole);
-    if (this.hand > 0) this.arms(g.top, g.low, topPole, lowPole); else this.arms(g.low, g.top, lowPole, topPole);
+    const topSd = this.hand > 0 ? 'L' : 'R', lowSd = this.hand > 0 ? 'R' : 'L';
+    // (off the stick: by his side a little in front, at the hip — from where his shoulder is now)
+    let low = g.low;
+    if (g.lowFree > 0) { const sh = this.root.worldToLocal(this.bones['UpperArm' + lowSd].getWorldPosition(new T.Vector3())); low = g.low.clone().lerp(sh.add(vec(lowSd === 'L' ? .12 : -.12, -.46, .14)), g.lowFree); }
+    this.holdOn(topSd, g.top, topPole, g.dir, 1);
+    this.holdOn(lowSd, low, lowPole, g.dir, 1 - g.lowFree);
+  }
+  /**
+   * One hand onto the stick at `at` (character space): the arm solved, then the glove turned round the shaft — the
+   * forearm rolling a little of the way, the wrist the rest (a fist round a stick: the shaft across the palm), and the
+   * arm solved again with the fist's middle (not the wrist) on the shaft. `on` < 1: the hand coming off it.
+   */
+  private holdOn(sd: 'L' | 'R', at: T.Vector3, pole: T.Vector3, dir: T.Vector3, on: number) {
+    const poleW = this.dirWorld(pole);
+    this.arm(sd, this.world(at), poleW);
+    if (on <= .01 || !this.gloveGrp[sd]) return;
+    this.wrap(sd, dir, on);
+    // the fist's middle on the shaft: the wrist back from it, along the fingers
+    const hand = this.bones['Hand' + sd], fist = (this.gloveGrp[sd]!.children[0] as T.Object3D).getWorldPosition(new T.Vector3());
+    const off = fist.sub(hand.getWorldPosition(new T.Vector3()));
+    if (off.lengthSq() < 1e-6) return;
+    off.setLength(FIST * on);
+    this.arm(sd, this.world(at).sub(off), poleW);
+    this.wrap(sd, dir, on);
+  }
+  /** The glove turned round the shaft (character-space direction `dir`), weight `k`: the forearm rolls up to 45°, the wrist the rest (up to 80°). */
+  private wrap(sd: 'L' | 'R', dir: T.Vector3, k: number) {
+    const hand = this.bones['Hand' + sd], fore = this.bones['LowerArm' + sd], rest = this.restRig.get('Hand' + sd);
+    if (!rest) return;
+    const dW = this.dirWorld(dir.clone());
+    const restInv = rest.quat.clone().invert();
+    const gripAxis = () => Z.clone().applyQuaternion(restInv).applyQuaternion(hand.getWorldQuaternion(new T.Quaternion())).normalize();
+    // the roll about the forearm that best lines the grip up with the shaft (either way along it)
+    const a = hand.getWorldPosition(new T.Vector3()).sub(fore.getWorldPosition(new T.Vector3())).normalize();
+    const g0 = gripAxis(), flat = (v: T.Vector3) => v.clone().addScaledVector(a, -v.dot(a));
+    const gp = flat(g0), want = flat(g0.dot(dW) < 0 ? dW.clone().negate() : dW);
+    if (gp.lengthSq() > 1e-4 && want.lengthSq() > 1e-4) {
+      gp.normalize(); want.normalize();
+      const roll = Math.atan2(gp.clone().cross(want).dot(a), gp.dot(want));
+      const fr = Math.max(-.8, Math.min(.8, roll * .45)) * k;
+      if (Math.abs(fr) > 1e-3) { this.rotWorld(fore, a, fr); }
+    }
+    // the wrist: the rest of the way (the least turn that puts the grip along the shaft)
+    const g1 = gripAxis(), tgt = g1.dot(dW) < 0 ? dW.clone().negate() : dW.clone();
+    const ang = g1.angleTo(tgt);
+    if (ang < 1e-3) return;
+    const ax = g1.clone().cross(tgt).normalize();
+    this.rotWorld(hand, ax, Math.min(ang, 1.4) * k);
+  }
+  /** A bone turned by `angle` about a world axis (its children with it). */
+  private rotWorld(bone: T.Object3D, axisW: T.Vector3, angle: number) {
+    const wq = bone.getWorldQuaternion(new T.Quaternion()).premultiply(new T.Quaternion().setFromAxisAngle(axisW, angle));
+    const pq = bone.parent!.getWorldQuaternion(new T.Quaternion()).invert();
+    bone.quaternion.copy(pq.multiply(wq)); bone.updateMatrixWorld(true);
   }
 
   /**
@@ -706,7 +928,9 @@ export class PlayerFigure {
       // his own style: a speed man leans into it, a power forward stands taller
       + (sty ? sty.lean * .12 * amp * plain - Math.max(0, -sty.low) * .05 * plain : 0)
       // standing about: breathing; for the anthem upright
-      + idl * .018 * breath - stl * idl * .1;
+      + idl * .018 * breath - stl * idl * .1
+      // both hands on the stick, the blade on the ice: over it (the bottom hand gets down the shaft)
+      + .2 * plain * (1 - walk) * (noStick ? 0 : 1);
     // Shoulders counter-rotate the stride a little (real skaters swing the upper body against the legs).
     const swing = .07 * lerp(amp, 1.2, walk) * Math.sin(phase) * (1 - load) * (1 - follow) * (1 - cheer) * (1 + 1.6 * hus) * (1 - blk);
     // a stop: the hips (and the legs with them) turned across the way he slides, the shoulders kept square to it
