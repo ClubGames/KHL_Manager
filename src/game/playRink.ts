@@ -1458,6 +1458,8 @@ export class PlayRink {
   private stepFaceoff(presses: { shoot: boolean; pass: boolean; faceoff: boolean }[]) {
     const fo = this.fo!;
     const p = this.puck;
+    // the manager is on his centre for the whole draw (a line change while it was set up could leave him on another man)
+    if (!fo.done) for (const z of this.seats()) { const c = this.center(z.side); if (c && !z.away) z.ctl = c.id; }
     if (fo.gather) {
       // everybody skates to his place (the goalies to their nets); the official waits with the puck at the dot
       // … unless the managers do not want to watch it: the faceoff button now puts everybody in his place at once
@@ -1532,6 +1534,9 @@ export class PlayRink {
     // the loser was beaten to it: neither touches it on its way back
     p.noTouch = winner; p.noTouchUntil = this.tau + 0.4; (w ? c0 : c1).rolled = p.leg;
     if (back) { p.passTo = back; p.passBy = winner; }
+    // our draw won back: control goes to the man it is drawn to while it is on its way (not when he has it)
+    const zw = back && loc(w, aim).x < loc(w, p).x ? this.seatFor(w) : undefined;
+    if (zw && back && !zw.away) { zw.ctl = back.id; zw.autoAt = this.tau + 1.0; }
     this.out.push({ type: 'faceoff', side: w, player: winner.id });
     this.play('faceoff', w, `Вбрасывание выиграл ${winner.name}`, winner);
     this.mode = 'play';

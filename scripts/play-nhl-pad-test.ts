@@ -196,6 +196,27 @@ test('switch: RT with the left stick picks the man it points at (not just the on
   { const { k, p, me, nearPuck } = setup(); steps(k, 1, pad({ pass: true, mx: -1, my: 0 })); assert.equal(p.ctl, nearPuck.id, 'toward the puck: the man there'); void me; }
 });
 
+test('faceoff: control on the centre for the draw; won back — on the man it goes to while it is on its way', () => {
+  let draws = 0, onCentre = 0, won = 0, toBack = 0;
+  for (let g = 0; g < 6; g++) {
+    const k = make(40 + g), p = priv(k);
+    k.setAutoSwitch(true);
+    for (let i = 0; i < 60 * 240 && !k.ended; i++) {
+      const wasFo = k.mode === 'faceoff', taker = wasFo ? p.center(0)?.id : null;
+      k.advance(1 / 60);
+      // (the man taking the draw can change while the lines change on the way to it: control follows him)
+      if (wasFo && k.mode === 'faceoff' && p.fo && !p.fo.done) { draws++; if (p.ctl === taker) onCentre++; }
+      if (wasFo && k.mode === 'play') {
+        const e = k.drain().find((o: any) => o.type === 'faceoff');
+        if (e?.side === 0 && p.puck.passTo && !p.puck.carrier) { won++; if (p.ctl === p.puck.passTo.id) toBack++; }
+      } else k.drain();
+    }
+  }
+  console.log(`   ${draws} faceoff steps, on the centre ${onCentre}; draws won back ${won}, control on the receiver ${toBack}`);
+  assert.ok(draws > 100 && onCentre === draws, 'the centre for the whole draw');
+  assert.ok(won >= 5 && toBack === won, 'the receiver at once');
+});
+
 test('d-pad: right changes the forwards only, left the defence pair only; up / down call the forecheck and breakout', () => {
   const k = make(7), p = priv(k);
   toPlay(k); p.mode = 'play';
