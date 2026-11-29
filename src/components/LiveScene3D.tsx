@@ -14,6 +14,8 @@ import { announceCamera, announceGesture, ANNOUNCE, boxCamera, bumpCamera, bumpP
 import { NET_X } from './replayMotion';
 import { liveCameraPose, toWorld, ZOOM, type LiveCamera } from './replayCameras';
 import { fallTilt, restOnIce, tiltGroup, trackFall, type FallState, type FallTrack } from './fallMotion';
+import { FIGHT_DUR, fightPlan, fightPose, type FightPlan, type FightPose } from './fightMotion';
+import { FightGear } from './fightGear';
 import { RINK } from '../game/rinkGeometry';
 import { benchSeat, boxSeat, BENCH, BOX, DOORS, TUNNEL } from './arenaBenches';
 
@@ -59,6 +61,9 @@ type Actor = {
   jolt?: { x: number; z: number; k: number };
   /** a fall being followed (fallMotion.ts) */
   fallTrack?: FallTrack;
+  /** a fight (fightMotion.ts): the other man, who wins, both men's choreography; where his face is (last picture) */
+  fight?: { foe: string; win: boolean; me: FightPlan; them: FightPlan };
+  face?: T.Vector3;
 };
 /** A walk between the ice and a seat: from (fx, fz), through the door in the boards (or over the boards, `hop`). */
 type Trip = { fx: number; fz: number; t0: number; hop: boolean; dur: number; /** through this door in the boards (at a whistle the bench uses its doors) */ door?: { x: number; z: number }; /** entering: the share of the trip spent getting out of the bench */ out?: number;
@@ -209,6 +214,8 @@ export function LiveScene3D(props: Props) {
       const trailGeo = new T.BufferGeometry().setFromPoints(Array.from({ length: 14 }, () => new T.Vector3())); geometries.push(trailGeo);
       const trail = new T.Line(trailGeo, propMats.trail); trail.frustumCulled = false; scene.add(trail);
       const spray = createIceSpray(scene); releases.push(() => spray.dispose());
+      // what fights leave on the ice (sticks, gloves, a helmet) until the play goes on
+      const gear = new FightGear(); scene.add(gear.group); releases.push(() => gear.clear());
       // The four officials (two referees, two linesmen): simple striped stand-ins until the rigged figures are in.
       const refMat = new T.MeshStandardMaterial({ color: '#16191f', roughness: .7 }), refShirt = new T.MeshStandardMaterial({ color: '#f1f3f5', roughness: .7 }), armMat = new T.MeshStandardMaterial({ color: '#ff6a1a', roughness: .6 });
       materials.push(refMat, refShirt, armMat);
@@ -253,6 +260,33 @@ export function LiveScene3D(props: Props) {
       const kitMaterial = (color: string) => { let m = kitMat.get(color); if (!m) { m = new T.MeshStandardMaterial({ color, roughness: .6 }); materials.push(m); kitMat.set(color, m); } return m; };
       const actors = new Map<string, Actor>();
       let mod: Awaited<ReturnType<typeof loadModel>> | null = null;
+      /**
+       * A fighter's gear leaves him as the fight has it (fightMotion.ts): the stick let go of (falling at his feet), the
+       * gloves shaken off (thrown down and out to each side), his helmet pulled off by the other man (yanked his way,
+       * tumbling, a hop off the ice) — copies of his own, left on the ice where they fall.
+       */
+      const shedGear = (a: Actor, figure: PlayerFigure, fp: FightPose, tau: number) => {
+        const me = a.fight!.me;
+        const q = figure.root.getWorldQuaternion(new T.Quaternion());
+        const left = new T.Vector3(1, 0, 0).applyQuaternion(q), ahead = new T.Vector3(0, 0, 1).applyQuaternion(q);
+        left.y = 0; left.normalize(); ahead.y = 0; ahead.normalize();
+        const toss = (kind: 'gloveL' | 'gloveR' | 'stick' | 'helmet', v: T.Vector3, spin: number, lie: 'any' | 'flat', bounce = 0) => {
+          const key = `${a.id}:${kind}`;
+          if (gear.has(key)) return;
+          const obj = figure.gearClone(kind);
+          if (obj) gear.drop(key, obj, tau, v, spin, lie, bounce);
+        };
+        const spin = (k: number) => (([...a.id].reduce((h, c) => h + c.charCodeAt(0), 0) + k) % 2 ? 1 : -1);
+        if (fp.stickOff) toss('stick', ahead.clone().multiplyScalar(.45).add(left.clone().multiplyScalar(-.15 * spin(0))).setY(-.3), .8 * spin(1), 'flat');
+        const offL = me.righty ? fp.gloveOff[0] : fp.gloveOff[1], offR = me.righty ? fp.gloveOff[1] : fp.gloveOff[0];
+        if (offL) toss('gloveL', left.clone().multiplyScalar(1.15).addScaledVector(ahead, .35).setY(-1.4), 3 * spin(2), 'any');
+        if (offR) toss('gloveR', left.clone().multiplyScalar(-1.15).addScaledVector(ahead, .35).setY(-1.4), -3 * spin(3), 'any');
+        if (fp.helmetOff) {
+          const foe = actors.get(a.fight!.foe), toward = foe ? foe.group.position.clone().sub(a.group.position).setY(0).normalize() : ahead.clone();
+          toss('helmet', toward.multiplyScalar(1.7).addScaledVector(left, .4 * spin(4)).setY(1.3), 4 * spin(5), 'any', .06);
+        }
+        a.face = figure.faceWorld(a.face ?? new T.Vector3());
+      };
       const actorFor = (id: string, side: 0 | 1, goalie: boolean): Actor => {
         let a = actors.get(id);
         if (a) return a;
@@ -690,6 +724,12 @@ export function LiveScene3D(props: Props) {
         ai.ensure(tau + LOOKAHEAD);
         motion.update(); motion.prune(tau);
         const f = ai.frameAt(tau), fb = ai.frameAt(tau - .1), fb2 = ai.frameAt(tau - .2);
+        // a fight's gear on the ice where it fell; picked up (and put back on) once the play goes on
+        gear.update(tau);
+        if (!f.stopped && (gear.size || [...actors.values()].some(a => a.fight))) {
+          gear.clear();
+          actors.forEach(a => { a.fight = undefined; a.figure?.setBare(null); });
+        }
         const pw = toWorld(f.puck);
         puck.position.set(pw.x, Math.max(0, pw.y) + PUCK_H / 2, pw.z); puckShadow.position.set(pw.x, .012, pw.z); puckShadow.visible = pw.y > .03;
         puckWorld.copy(puck.position);
@@ -864,7 +904,7 @@ export function LiveScene3D(props: Props) {
         const prevOf = new Map(fb.skaters.map(p => [p.id, p.pos])), prev2Of = new Map(fb2.skaters.map(p => [p.id, p.pos]));
         const alpha = 1 - Math.exp(-dTau * 9);
         let carrierW = 0;
-        const poses: { figure: PlayerFigure; args: Parameters<PlayerFigure['skate']> ; w: number; carrier: boolean; down?: { a: Actor; fall: number; st: FallState; dive: boolean } }[] = [];
+        const poses: { figure: PlayerFigure; args: Parameters<PlayerFigure['skate']> ; w: number; carrier: boolean; down?: { a: Actor; fall: number; st: FallState; dive: boolean }; fighter?: { a: Actor; fp: FightPose } }[] = [];
         const gp = goal ? goalPlay(ai, goal.tau) : undefined;
         for (const p of shown) {
           if (intro?.ids.has(p.id) || outro?.ids.has(p.id)) continue;
@@ -1075,10 +1115,34 @@ export function LiveScene3D(props: Props) {
             fallReach = smooth01(fall / .3) * (1 - smooth01((Math.hypot(local.x, local.z) - 1.7) / .7));
             if (fallReach > 0) reach = local.clone();
           }
-          poses.push({ figure: a.figure, args: [a.phase, amp * (1 - fall), shot, cheer, { bank, reach, reachWeight, jolt: a.jolt && a.jolt.k > .01 ? a.jolt : null, threat, tight, fallReach, kind: rel?.rel.kind, deke: p.deke, check: p.check, poke: p.poke, move: p.move, moveT: p.moveT, stagger: p.stagger, down: fall, pitch: laid ? pitch : undefined, pitchLift: laid ? a.group.position.y : undefined, fall: fall > 0 && !laid ? { ...ft.st, kind: fk, side: fs } : undefined, gait, style: a.style, pump, kneel, t: tau - (goal?.tau ?? 0), stance: p.stance, stanceT: p.stanceT, handle: p.handle, now: tau }], w: reachWeight, carrier: f.carrier === p.id, down: fall > 0 ? { a, fall, st: ft.st, dive: diving } : undefined });
+          // a fight: the other man (the nearest of the other team in it), who wins, how far into it; the gear he has
+          // taken off is on the ice (bare hands, no stick, the helmet gone)
+          let fightOpt: (FightPose & { foe: T.Vector3 | null; righty: boolean }) | undefined;
+          if (p.move === 'fight') {
+            let foeId = a.fight?.foe;
+            if (!foeId || !shown.some(o => o.id === foeId)) {
+              let bd = 4;
+              for (const o of shown) {
+                if (o.side === p.side || o.move !== 'fight') continue;
+                const ow = toWorld(o.pos), d = Math.hypot(ow.x - w.x, ow.z - w.z);
+                if (d < bd) { bd = d; foeId = o.id; }
+              }
+            }
+            if (foeId) {
+              const win = !!p.fightWin;
+              if (!a.fight || a.fight.foe !== foeId || a.fight.win !== win) a.fight = { foe: foeId, win, me: fightPlan(p.id, foeId, win), them: fightPlan(foeId, p.id, !win) };
+              const fp = fightPose(a.fight.me, a.fight.them, (p.moveT ?? 0) * FIGHT_DUR, win);
+              const foeA = actors.get(foeId), fo = shown.find(o => o.id === foeId);
+              const face = foeA?.face ?? (fo ? (() => { const ow = toWorld(fo.pos); return new T.Vector3(ow.x, 1.5, ow.z); })() : null);
+              fightOpt = { ...fp, foe: face ? a.figure.root.worldToLocal(face.clone()) : null, righty: a.fight.me.righty };
+            }
+          }
+          const bareStick = gear.has(`${p.id}:stick`);
+          a.figure.setBare({ gloves: [gear.has(`${p.id}:gloveL`), gear.has(`${p.id}:gloveR`)], helmet: gear.has(`${p.id}:helmet`) });
+          poses.push({ fighter: fightOpt ? { a, fp: fightOpt } : undefined, figure: a.figure, args: [a.phase, amp * (1 - fall), shot, cheer, { noStick: bareStick || undefined, fight: fightOpt, bank, reach, reachWeight, jolt: a.jolt && a.jolt.k > .01 ? a.jolt : null, threat, tight, fallReach, kind: rel?.rel.kind, deke: p.deke, check: p.check, poke: p.poke, move: p.move, moveT: p.moveT, stagger: p.stagger, down: fall, pitch: laid ? pitch : undefined, pitchLift: laid ? a.group.position.y : undefined, fall: fall > 0 && !laid ? { ...ft.st, kind: fk, side: fs } : undefined, gait, style: a.style, pump, kneel, t: tau - (goal?.tau ?? 0), stance: p.stance, stanceT: p.stanceT, handle: p.handle, now: tau }], w: reachWeight, carrier: f.carrier === p.id, down: fall > 0 ? { a, fall, st: ft.st, dive: diving } : undefined });
         }
         let blade: { x: number; z: number; w: number } | null = null;
-        for (const { figure, args, w, carrier, down } of poses) {
+        for (const { figure, args, w, carrier, down, fighter } of poses) {
           const o = args[4]!;
           figure.skate(args[0], args[1], args[2], args[3], { ...o, reachWeight: w >= carrierW - 1e-6 ? w : w * .35 });
           // down: on the ice — whatever of him is lowest rests on it, nothing under it
@@ -1089,6 +1153,7 @@ export function LiveScene3D(props: Props) {
             figure.keepStickOnIce(); // (lowered after the stick was placed: not into the ice with him)
           }
           if (carrier && w > 0) { figure.bladeWorld(local); blade = { x: local.x, z: local.z, w }; }
+          if (fighter) shedGear(fighter.a, figure, fighter.fp, tau);
         }
         // The carried puck sits on the blade of the 3D stick (the stick cups the rink AI's puck; what is left of the
         // gap goes to the puck). A pass or a shot leaves from there and the offset fades out within a few frames.

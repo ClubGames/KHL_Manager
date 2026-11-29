@@ -1,7 +1,7 @@
 import { archetypeOf, starOf, type Archetype } from './playStyle';
 import type { GameEvent, Lineup, Player, ShotZone, Strength, Team } from '../types';
 import type { FoulMove, Key, LiveFrame, ReplayClip, Track } from './rinkPlayback';
-import { FOUL_MOVE_DUR, foulMove } from './rinkPlayback';
+import { FIGHT_DUR, FOUL_MOVE_DUR, foulMove } from './rinkPlayback';
 import { steer } from './skating';
 import type { RinkPlay, PlayKind } from './rinkAI';
 import { BOARDS_H, FACEOFF_SPOTS, RINK, glassTop, inBenchFront, inTrapezoid } from './rinkGeometry';
@@ -272,8 +272,6 @@ const inBox = (p: V2, c: { x0: number; x1: number; y0: number; y1: number }, m: 
 const nearBoards = (p: V2, m: number) => { const c = inside(p, m); return c.x !== p.x || c.y !== p.y; };
 /** How long a goal celebration the manager picked lasts (s). */
 const CELEB_DUR = 2.8;
-/** A fight: from the gloves dropped to the linesmen stepping in (s). */
-const FIGHT_DUR = 5.2;
 /** End-zone dot of side s's defensive zone on the puck's half. */
 const zoneDot = (s: Side, y: number): V2 => loc(s, { x: RINK.endDot, y: loc(s, { x: 0, y }).y < MID ? MID - RINK.dotOffset : MID + RINK.dotOffset });
 /** Neutral-zone dot just outside side s's attacking blue line. */
@@ -393,7 +391,7 @@ interface Pending { side: Side; player: Sk; reason: string; min: 2 | 4 | 5; /** 
   /** a foul from behind on a clean breakaway: the man fouled takes a penalty shot instead of a power play */ ps?: Sk }
 /** One simulation step as recorded (and, online, streamed to the guest). */
 export type RinkFrame = Frame;
-interface Frame { tau: number; clock: number; px: number; py: number; ph: number; carrier: number; ids: string[]; sk: { id: string; side: Side; goalie: boolean; box: boolean; x: number; y: number; fa: number; ctrl: boolean; fall: number; fk: FallKind; fs: 1 | -1; check: number; poke: number; deke: number; mv: MoveKind | null; mt: number; stag: number; /** the jolt (see Sk.jx) while he staggers */ jx: number; jy: number; jk: number; st: Stance | null; stT: number; hl: number; /** seconds left of stepping onto the ice */ hop: number; /** through the bench door (stepping on, or on his way off), not over the boards */ gate?: 0 | 1 }[]; stop: 0 | 1 | 2; ox: number; oy: number; dx: number; dy: number; /** a penalty shot being got ready: 1 away, 2 the puck put down, 3 the shooter coming out, 4 set for the whistle */ pst?: 1 | 2 | 3 | 4 }
+interface Frame { tau: number; clock: number; px: number; py: number; ph: number; carrier: number; ids: string[]; sk: { id: string; side: Side; goalie: boolean; box: boolean; x: number; y: number; fa: number; ctrl: boolean; fall: number; fk: FallKind; fs: 1 | -1; check: number; poke: number; deke: number; mv: MoveKind | null; mt: number; stag: number; /** the jolt (see Sk.jx) while he staggers */ jx: number; jy: number; jk: number; st: Stance | null; stT: number; hl: number; /** seconds left of stepping onto the ice */ hop: number; /** through the bench door (stepping on, or on his way off), not over the boards */ gate?: 0 | 1; /** in a fight: the one who wins it */ fw?: 0 | 1 }[]; stop: 0 | 1 | 2; ox: number; oy: number; dx: number; dy: number; /** a penalty shot being got ready: 1 away, 2 the puck put down, 3 the shooter coming out, 4 set for the whistle */ pst?: 1 | 2 | 3 | 4 }
 
 /** The HUD of one seat (see PlayRink.hud). */
 export type PlayHud = { ctl: string | null; power: number; context: 'carry' | 'support' | 'defend' | 'celebrate' | 'stop'; labels: { shoot: string; pass: string; deke: string }; energy: number; faceoff: boolean; foCue: 'ready' | 'now' | null; foCall: string | null; move: string | null };
@@ -835,7 +833,7 @@ export class PlayRink {
       return { id: s.id, side: s.side, goalie: s.goalie || undefined, box: s.box || undefined, pos: { x: this.px(x), y: y / 0.3, h: 0 }, dir: { x: this.opts.flip ? -Math.cos(fa) : Math.cos(fa), y: Math.sin(fa) }, ctrl: (t.ctrl && s.side === this.opts.userSide) || undefined, fall: t.fall || undefined, fallKind: t.fall ? t.fk : undefined, fallSide: t.fall && t.fk === 'side' ? t.fs : undefined, check: t.check || undefined, poke: t.poke && !t.mv ? t.poke : undefined, deke: t.deke || undefined, move: t.mv ?? undefined, moveT: t.mv ? s.mv === t.mv ? s.mt + (t.mt - s.mt) * u : t.mt : undefined, stagger: t.stag || undefined,
         staggerDir: t.stag && t.jk ? { x: this.opts.flip ? -t.jx : t.jx, y: t.jy } : undefined, staggerK: t.stag && t.jk ? t.jk : undefined,
         stance: t.st ?? undefined, stanceT: t.st ? (s.st === t.st ? s.stT + (t.stT - s.stT) * u : t.stT) : undefined, handle: t.hl ? s.hl + (t.hl - s.hl) * u : undefined,
-        hop: t.hop ? Math.max(0, (s.hop || t.hop) + (t.hop - (s.hop || t.hop)) * u) : undefined, gate: t.gate ? true : undefined };
+        hop: t.hop ? Math.max(0, (s.hop || t.hop) + (t.hop - (s.hop || t.hop)) * u) : undefined, gate: t.gate ? true : undefined, fightWin: t.mv === 'fight' && t.fw ? true : undefined };
     });
     const cap = [...this.plays].reverse().find(p => p.tau <= a.tau + 1e-9 && a.tau - p.tau < 2.6);
     return {
@@ -1155,8 +1153,10 @@ export class PlayRink {
       a.manual = false;
       if (fg && ring && (a === fg.a || a === fg.b)) {
         // the two of them squared up, an arm's length apart, circling a little
+        // (closer once they have hold of each other's jerseys: a forearm's length, the punches thrown in close)
         const o = a === fg.a ? fg.b : fg.a, d = dist(a, o) || 1, sw = Math.sin((this.tau - fg.t0) * 1.3) * 0.35;
-        a.tx = ring.x + (a.x - o.x) / d * 0.42 - (a.y - o.y) / d * sw; a.ty = ring.y + (a.y - o.y) / d * 0.42 + (a.x - o.x) / d * sw; a.urg = 0.45;
+        const u = this.tau - fg.t0, half = 0.42 - 0.03 * smooth01((u - 1.3) / 0.5) * (1 - smooth01((u - FIGHT_DUR + 1.2) / 0.3));
+        a.tx = ring.x + (a.x - o.x) / d * half - (a.y - o.y) / d * sw; a.ty = ring.y + (a.y - o.y) / d * half + (a.x - o.x) / d * sw; a.urg = 0.45;
         a.fa += angDiff(a.fa, Math.atan2(o.y - a.y, o.x - a.x)) * 0.3;
         continue;
       }
@@ -4709,6 +4709,7 @@ export class PlayRink {
         hl: a.manual && this.puck.carrier === a ? this.seatOf(a)?.handle?.lat ?? 0 : 0,
         hop: a.hopTo !== undefined && this.tau < a.hopTo ? a.hopTo - this.tau : 0,
         gate: (a.leaving ? (a.outGate ??= this.viaGate(a, this.mode !== 'play')) : a.hopTo !== undefined && this.tau < a.hopTo && a.inGate) ? 1 : 0,
+        fw: this.fightOn?.win === a ? 1 : 0,
       })),
       stop: st as 0 | 1 | 2, ox: dot.x, oy: dot.y - OFFICIAL_AT, dx: dot.x, dy: dot.y,
       // a penalty shot being got ready: the referee at the centre spot with the puck, then off to the side (away from the benches)

@@ -5,7 +5,8 @@ import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js
 // Base body: "Ultimate Modular Men" by Quaternius (CC0 1.0, https://quaternius.com) — hair removed,
 // materials renamed (Jersey/Pants/Skate) and meshopt-compressed to ~150 KB. Inlined by the single-file build.
 import modelUrl from '../assets/hockey-player.glb?url';
-import { buildHelmet, kitUp } from './playerGear';
+import { buildHair, buildHelmet, kitUp } from './playerGear';
+import type { FightPose } from './fightMotion';
 import type { ReleaseKind } from './replayMotion';
 import type { LiveMove, LiveStance } from '../game/rinkPlayback';
 import type { FallKind, FallState } from './fallMotion';
@@ -29,12 +30,14 @@ export type Kit = {
   hand?: 'L' | 'R';
   /** an on-ice official instead of a player: black-and-white stripes, no stick; referees wear orange armbands */
   official?: 'ref' | 'line';
+  /** a skater's hair colour (seen with the helmet off — a fight) */
+  hair?: string;
 };
 
 /** What an official's arms do (see officialCrew): the IIHF signals, the faceoff drop, a point. */
 export type OfficialPose = {
   phase: number; amp: number;
-  gesture: 'none' | 'armUp' | 'point' | 'goal' | 'trip' | 'hook' | 'hold' | 'slash' | 'interference' | 'boarding' | 'charging' | 'highstick' | 'fist' | 'icing' | 'washout' | 'ready' | 'drop' | 'shake' | 'elbow' | 'head' | 'behind' | 'knee' | 'delay';
+  gesture: 'none' | 'armUp' | 'point' | 'goal' | 'trip' | 'hook' | 'hold' | 'slash' | 'interference' | 'boarding' | 'charging' | 'highstick' | 'fist' | 'icing' | 'washout' | 'ready' | 'drop' | 'shake' | 'elbow' | 'head' | 'behind' | 'knee' | 'delay' | 'separate';
   /** seconds into the gesture */ t: number;
   /** a pointing arm's target in character space */ aim?: T.Vector3 | null;
   /** head turn toward the play (rad, + to his left) */ look?: number;
@@ -239,6 +242,11 @@ export class PlayerFigure {
   /** the shaft's flex this frame (m at its middle) and the bow its geometry has now; its straight vertices */
   private flex = 0; private bent = 0; private shaftRest?: Float32Array;
   private stickLength: number;
+  /** a skater's gloves (each on its hand), his helmet and the hair under it (shown with the helmet off) */
+  private gloveGrp: Partial<Record<'L' | 'R', T.Group>> = {};
+  private helmet: T.Object3D; private hair: T.Object3D | null = null;
+  /** what he has taken off (a fight): bare hands — the fists made with the fingers — and the helmet gone */
+  private bareNow = { L: false, R: false, helmet: false };
   private owned: { geometries: T.BufferGeometry[]; materials: T.Material[]; textures: T.Texture[] } = { geometries: [], materials: [], textures: [] };
 
   /** +1: the rig's natural side (skater: blade on the right, a right shot; goalie: glove on the left). −1: mirrored. */
@@ -288,14 +296,16 @@ export class PlayerFigure {
     const part = (parent: T.Object3D, g: T.BufferGeometry, m: T.Material, x = 0, y = 0, z = 0) => {
       const mesh = new T.Mesh(geo(g), m); mesh.position.set(x, y, z); parent.add(mesh); return mesh; // props skip the shadow pass (draw calls on phones)
     };
-    holder('Head').add(buildHelmet(kit, this.owned));
+    const headH = holder('Head');
+    this.helmet = buildHelmet(kit, this.owned); headH.add(this.helmet);
+    if (!kit.goalie && !kit.official) { this.hair = buildHair(kit.hair ?? '#3a2a1e', this.owned); this.hair.visible = false; headH.add(this.hair); }
     for (const side of ['L', 'R'] as const) {
       const s = side === 'L' ? 1 : -1, hand = holder('Hand' + side);
       const gloveSide = kit.hand === 'R' ? 'R' : 'L';
       if (kit.goalie && side === gloveSide) { part(hand, new T.SphereGeometry(.13, 10, 8), glove, s * .09, 0, .02).scale.set(1.15, .72, 1.25); part(hand, new T.BoxGeometry(.1, .13, .15), trim, s * -.01, 0, .01); }
       else if (kit.goalie) { part(hand, new T.BoxGeometry(.28, .2, .035), glove, s * .08, .02, -.07); part(hand, new T.BoxGeometry(.12, .1, .12), glove, s * .03, 0, 0); }
       else if (kit.official) part(hand, new T.BoxGeometry(.12, .09, .1), glove, s * .07, 0, .01); // thin gloves
-      else { part(hand, new T.BoxGeometry(.19, .11, .12), glove, s * .1, 0, .01); part(hand, new T.BoxGeometry(.08, .13, .14), trim, s * -.02, 0, .01); }
+      else { const gg = new T.Group(); hand.add(gg); this.gloveGrp[side] = gg; part(gg, new T.BoxGeometry(.19, .11, .12), glove, s * .1, 0, .01); part(gg, new T.BoxGeometry(.08, .13, .14), trim, s * -.02, 0, .01); }
       const foot = holder('Foot' + side);
       part(foot, new T.BoxGeometry(.018, .04, .32), steel, 0, -LIFT * .55, .115);
       part(foot, new T.BoxGeometry(.06, .025, .26), black, 0, -LIFT * .2, .115);
@@ -336,6 +346,72 @@ export class PlayerFigure {
   /** The stick in his hands (or not: thrown away after the Cup, the Cup in his hands). */
   private props(on: boolean) { if (this.kit.official) return; this.shaft.visible = this.blade.visible = on; if (this.paddle) this.paddle.visible = on; }
 
+  /**
+   * What a skater has taken off (a fight): a glove off — the bare hand at its own size, the fingers made into a fist;
+   * the helmet off — the hair under it. Kept until it is called again (null: all of it back on).
+   */
+  setBare(b: { gloves?: [boolean, boolean]; helmet?: boolean } | null) {
+    if (this.kit.goalie || this.kit.official) return;
+    const L = !!b?.gloves?.[0], R = !!b?.gloves?.[1], H = !!b?.helmet, n = this.bareNow;
+    if (n.L === L && n.R === R && n.helmet === H) return;
+    for (const [sd, on] of [['L', L], ['R', R]] as const) {
+      const g = this.gloveGrp[sd]; if (g) g.visible = !on;
+      this.bones['Hand' + sd].scale.setScalar(on ? 1 : .6);
+    }
+    this.helmet.visible = !H; if (this.hair) this.hair.visible = H;
+    this.bareNow = { L, R, helmet: H };
+  }
+  /** The fingers curled into fists on the bare hands (after the pose: the arms solved). */
+  private fists() {
+    const n = this.bareNow;
+    for (const sd of ['L', 'R'] as const) {
+      if (!n[sd]) continue;
+      for (const f of ['Index', 'Middle', 'Ring', 'Pinky']) for (let j = 2; j <= 4; j++) {
+        const bone = this.bones[`${f}${j}${sd}`]; if (!bone) continue;
+        bone.quaternion.copy(this.restLocal.get(bone)!).multiply(_t1.setFromAxisAngle(this.curlAxis(bone), j === 2 ? 1.35 : 1.5));
+      }
+      const th = this.bones[`Thumb2${sd}`]; if (th) th.quaternion.copy(this.restLocal.get(th)!).multiply(_t1.setFromAxisAngle(this.curlAxis(th), .7));
+    }
+  }
+  private curlCache = new Map<T.Bone, T.Vector3>();
+  /** A finger bone's curl axis in its own frame: across the finger, the way the palm closes (from the rest pose). */
+  private curlAxis(bone: T.Bone): T.Vector3 {
+    let a = this.curlCache.get(bone);
+    if (a) return a;
+    const r = this.restRig.get(bone.name), child = bone.children.find(c => (c as T.Bone).isBone) as T.Bone | undefined;
+    const rc = child ? this.restRig.get(child.name) : undefined;
+    // the finger runs out along the arm (character ±x in the rest T-pose); the palm faces down (−y): it closes
+    // about the character z axis, toward −y — expressed in the bone's own frame
+    const along = rc && r ? rc.pos.clone().sub(r.pos).normalize() : vec(Math.sign(r?.pos.x ?? 1), 0, 0);
+    const axis = along.clone().cross(vec(0, -1, 0)).normalize();
+    a = axis.applyQuaternion(r ? r.quat.clone().invert() : new T.Quaternion()).normalize();
+    this.curlCache.set(bone, a);
+    return a;
+  }
+  /**
+   * A copy of a piece of his gear where it is now (world transform on the group, pivoting about the piece itself) —
+   * to leave on the ice: a glove shaken off, the stick dropped, the helmet pulled off. Shares the materials (the
+   * stick's geometry is its own copy: the figure's shaft bends in place).
+   */
+  gearClone(kind: 'gloveL' | 'gloveR' | 'stick' | 'helmet'): T.Group | null {
+    const src = kind === 'stick' ? [this.shaft, this.blade] : kind === 'helmet' ? [this.helmet] : [this.gloveGrp[kind === 'gloveL' ? 'L' : 'R']];
+    if (src.some(o => !o)) return null;
+    this.root.updateWorldMatrix(true, true);
+    const pivot = src[0]!, pos = new T.Vector3(), quat = new T.Quaternion(), sc = new T.Vector3();
+    pivot.matrixWorld.decompose(pos, quat, sc);
+    const g = new T.Group(); g.position.copy(pos); g.quaternion.copy(quat);
+    const inv = new T.Matrix4().compose(pos, quat, new T.Vector3(1, 1, 1)).invert();
+    for (const o of src) o!.traverse(c => {
+      const mesh = c as T.Mesh;
+      if (!mesh.isMesh) return;
+      const copy = new T.Mesh(kind === 'stick' ? mesh.geometry.clone() : mesh.geometry, mesh.material);
+      if (kind === 'stick') copy.userData.ownGeometry = true;
+      new T.Matrix4().multiplyMatrices(inv, mesh.matrixWorld).decompose(copy.position, copy.quaternion, copy.scale);
+      copy.castShadow = mesh.castShadow; g.add(copy);
+    });
+    return g;
+  }
+
   /** Where a trophy held in both hands sits (world): between the gloves. */
   cupPoint(out: T.Vector3): T.Vector3 {
     const a = this.bones.HandL.getWorldPosition(new T.Vector3()), b = this.bones.HandR.getWorldPosition(new T.Vector3());
@@ -364,6 +440,11 @@ export class PlayerFigure {
     });
   }
 
+  /** Where his face is (world, after the pose of this frame): in front of the head, between the eyes — what a punch aims at. */
+  faceWorld(out: T.Vector3): T.Vector3 {
+    const h = this.bones.Head;
+    return out.set(0, .1, .1).applyQuaternion(this.root.getWorldQuaternion(_pq)).add(h.getWorldPosition(_kv1));
+  }
   /** World position of the middle of the stick blade (after the pose of this frame). */
   bladeWorld(out: T.Vector3): T.Vector3 { return this.blade.getWorldPosition(out); }
 
@@ -508,7 +589,7 @@ export class PlayerFigure {
    * tapped on the ice; opts.still 0…1 — the anthem: upright and quiet, the stick planted in front.
    * Everything is solved for a right shot and mirrored for a left one.
    */
-  skate(phase: number, amp: number, shot?: number, cheer = 0, opts: { bank?: number; reach?: T.Vector3 | null; reachWeight?: number; kind?: ReleaseKind; deke?: number; check?: number; poke?: number; move?: LiveMove; moveT?: number; stagger?: number; down?: number; shake?: number; pump?: number; kneel?: number; bump?: number; t?: number; stance?: LiveStance; stanceT?: number; handle?: number; now?: number; walk?: number; slump?: number; noStick?: boolean; trophy?: number; pitch?: number; pitchLift?: number; gait?: Gait; style?: SkateStyle; jolt?: { x: number; z: number; k: number } | null; threat?: T.Vector3 | null; tight?: number; fallReach?: number; fall?: FallState & { kind: FallKind; side: 1 | -1 }; idle?: number; look?: number; tap?: number; still?: number; seed?: number } = {}) {
+  skate(phase: number, amp: number, shot?: number, cheer = 0, opts: { bank?: number; reach?: T.Vector3 | null; reachWeight?: number; kind?: ReleaseKind; deke?: number; check?: number; poke?: number; move?: LiveMove; moveT?: number; stagger?: number; down?: number; shake?: number; pump?: number; kneel?: number; bump?: number; t?: number; stance?: LiveStance; stanceT?: number; handle?: number; now?: number; walk?: number; slump?: number; noStick?: boolean; trophy?: number; pitch?: number; pitchLift?: number; gait?: Gait; style?: SkateStyle; jolt?: { x: number; z: number; k: number } | null; threat?: T.Vector3 | null; tight?: number; fallReach?: number; fall?: FallState & { kind: FallKind; side: 1 | -1 }; fight?: FightPose & { foe: T.Vector3 | null; righty: boolean }; idle?: number; look?: number; tap?: number; still?: number; seed?: number } = {}) {
     this.reset();
     const slump = smooth(clamp01(opts.slump ?? 0)), trophy = clamp01(opts.trophy ?? 0), noStick = !!opts.noStick || trophy > 0;
     this.props(!noStick);
@@ -543,6 +624,15 @@ export class PlayerFigure {
     if (cKnee > 0) opts = { ...opts, kneel: Math.max(opts.kneel ?? 0, cKnee) };
     // a fight: the gloves off, punches with the right (as roughing, harder), the left holding his jersey
     const fgt = mv === 'fight' ? smooth(clamp01(mu / .08)) : 0;
+    // (the 3D match's choreography, fightMotion.ts: the gloves shaken off, the fists up, the jersey grabbed, hooks and
+    // uppercuts at his head, the head snapped away by one that lands; without it the old loop of punches)
+    const fp = mv === 'fight' ? opts.fight : undefined, fpX = fp ? (fp.righty ? 1 : -1) : 0;
+    const fpk = fp?.punch ?? null, pExt = fpk ? fpk.ext * (fpk.kind === 'jab' ? .5 : 1) : 0, pCock = fpk ? fpk.cock : 0;
+    // the shoulders into the punch (the punching side's shoulder forward), knocked round by one that lands
+    const fgTwist = fp ? fpX * (.55 * pExt - .3 * pCock) - fp.hitSide * .3 * fp.hit * (fp.hitKind === 'upper' ? .3 : 1) : 0;
+    // over him, holding on; rocked back by a punch (an uppercut the most); upright over the loser at the end
+    const fgLean = fp ? .13 * fp.grab + .12 * pExt - .22 * fp.hit * (fp.hitKind === 'upper' ? 1.3 : .7) - .1 * fp.over + .06 * fp.drop : 0;
+    const hitUp = fp && fp.hitKind === 'upper' ? fp.hit : 0, hitTurn = fp && fp.hitKind !== 'upper' ? fp.hit * fp.hitSide : 0;
     const kick = w('kick'), dive = mv === 'dive' ? smooth(clamp01(mu / .2)) : 0;
     // laid out in a dive (the caller pitches the whole figure forward by opts.pitch): flat on the chest, the legs
     // straight out behind, the head up — and the stick swept across the ice out in front to catch the puck
@@ -551,7 +641,7 @@ export class PlayerFigure {
     const fo = opts.fall, fkd = fo && lay < .01 ? fo.kind : null;
     const fF = fkd === 'front' ? down : 0, fB = fkd === 'back' ? down : 0, fS = fkd === 'side' ? down : 0;
     const fSeed = fo?.seed ?? .5, fImp = fo?.impact ?? 0, fSet = fo?.settle ?? 0, fSide = fo?.side ?? 1;
-    fRough = Math.max(fRough, fgt);
+    fRough = Math.max(fRough, fp ? 0 : fgt);
     const fArm = Math.max(fHead, fElbow, fHold, fRough);
     // held stances (the played match): blocking — down on one knee, the stick flat across; a one-timer — the stick
     // cocked; calling for the puck — the blade tapping the ice; vision — wide, the stick out in front; hustle — leaning
@@ -604,10 +694,11 @@ export class PlayerFigure {
       + toe * .3 + (mv === 'between' ? Math.sin(2 * Math.PI * mu) * .35 : 0) + hip * .9 + pin * .35 + wob * .3 - rch * .45
       - ot * .4 + hdl * .22 * m - prot * .55 * (1 - pDir) - pDir * tSgn * .75 * tLat + brd * .25 + cBow * .5 - tight * tSgn * .2 * tNear
       // the free arm's shoulder driven into the man (head, elbow, punches), the stick swung across (slash, trip)
-      - (fHead * .55 + fElbow * .5 + fRough * (.3 + .25 * Math.sin(now * 9))) + fSlash * .3 + fTrip * .35 - fHook * .2;
+      - (fHead * .55 + fElbow * .5 + fRough * (.3 + .25 * Math.sin(now * 9))) + fSlash * .3 + fTrip * .35 - fHook * .2
+      + fgTwist * m;
     const lean = lerp(lerp(.2 + .14 * amp, .07, walk) + .1 * load * size, -.05, cheer) + chk * .22 + poke * .28 + btw * .25 + spin * .2 + toe * .1 - pin * .05 + lift * .18 - stag * .35 + rch * .42 - (fkd ? fF * .2 + fS * .3 - fB * .3 * (1 - .8 * fSet) : down * .45) * (1 - lay) - lay * .08
       - blk * .2 * (1 - lay) + vis * .06 + hus * .16 + shove * .22 + Math.abs(hdl) * .08 + prot * .12 + brd * .3 + swp * .2 + cStick * .1 - cSky * .1 - cEar * .05
-      + fHead * .12 + fElbow * .06 + fTrip * .3 + fHook * .14 + fCross * .24 + fBoard * .3 - fHold * .04 + fRough * .04 + fSlash * .1 + slump * .26
+      + fHead * .12 + fElbow * .06 + fTrip * .3 + fHook * .14 + fCross * .24 + fBoard * .3 - fHold * .04 + fRough * .04 + fSlash * .1 + slump * .26 + fgLean
       // a start: far forward over the toes; a stop: back against it, the skates out ahead; backwards: upright, sitting
       + gBurst * .62 - gStop * .3 - gBack * .12
       // a jolt from behind throws him forward, from the front back; over the front skate in a shot's follow-through
@@ -628,7 +719,7 @@ export class PlayerFigure {
     this.turn('Torso', _t1.setFromAxisAngle(Y, (twist * .6 + swing) * m).multiply(_t2.setFromAxisAngle(X, lean * .3)).multiply(_q.setFromAxisAngle(Z, -bank * .35 - Math.sign(jx) * handIce * .3)));
     this.turn('Chest', _t1.setFromAxisAngle(Y, (twist * .4 + swing * .6) * m + lk * .22).multiply(_t2.setFromAxisAngle(X, lean * .25)));
     // the head stays on the play: it turns back against the shoulders (and sells a deke the other way)
-    this.turn('Neck', _t1.setFromAxisAngle(X, -lean * .8 + slump * .72 - lay * .75 - stl * idl * .1 - fF * .6 + fB * .55).multiply(_t2.setFromAxisAngle(Z, bank * .5 + fS * fSide * .35)).multiply(_q.setFromAxisAngle(Y, -twist * .55 * m - deke * .4 * m + lk * .6)));
+    this.turn('Neck', _t1.setFromAxisAngle(X, -lean * .8 + slump * .72 - lay * .75 - stl * idl * .1 - fF * .6 + fB * .55 - hitUp * .6).multiply(_t2.setFromAxisAngle(Z, bank * .5 + fS * fSide * .35 + hitTurn * .25)).multiply(_q.setFromAxisAngle(Y, -twist * .55 * m - deke * .4 * m + lk * .6 - hitTurn * .6)));
     this.root.updateMatrixWorld(true);
     const feet: [T.Vector3, T.Vector3] = [vec(0, 0, 0), vec(0, 0, 0)], yaw: [number, number] = [0, 0];
     const brace = (follow + load) * Math.min(1, size);
@@ -977,6 +1068,53 @@ export class PlayerFigure {
         freeArm(under, onIce(vec(ux * .55, 1.05 - crouch + j, .32)), vec(ux, -.4, -.4), fS);
       }
     }
+    if (fp && fgt > 0) this.fightArms(fp, fgt, crouch, now);
+    this.fists();
+  }
+
+  /**
+   * Both arms in a fight (fightMotion.ts), solved for a man who throws with his right and mirrored for a lefty:
+   * shaking the gloves off (the arms flicked down and out), the fists up in front of the face, the other hand on the
+   * man's jersey at the collar (or up on his helmet, yanking it off), the punch drawn back and thrown at his head —
+   * a hook round from the side, an uppercut up from below, a jab straight and short; at the end, over the loser, the
+   * arms down. `foe` is the other man's head (character space); w eases it in from wherever the hands were.
+   */
+  private fightArms(fp: FightPose & { foe: T.Vector3 | null; righty: boolean }, w: number, crouch: number, now: number) {
+    const mx = fp.righty ? 1 : -1, P: 'L' | 'R' = fp.righty ? 'R' : 'L', H: 'L' | 'R' = fp.righty ? 'L' : 'R';
+    const sy = 1.42 - crouch;
+    // (the right-puncher frame: x mirrored for a lefty)
+    const head = fp.foe ? fp.foe.clone() : vec(0, 1.55 - crouch, .78); head.x *= mx;
+    const shP = vec(-.19, sy, .02), shH = vec(.19, sy, .02);
+    const reach = (sh: T.Vector3, t: T.Vector3, max: number) => { const d = t.clone().sub(sh), l = d.length(); return l > max ? sh.clone().addScaledVector(d, max / l) : t; };
+    const guardP = vec(-.13, sy - .03, .26), guardH = vec(.12, sy + .01, .31);
+    const flick = (side: number, f: number) => vec(side * (.36 + .05 * Math.sin(now * f)), .98 - crouch + .06 * Math.sin(now * f * 1.3), .22);
+    const rest = (side: number) => vec(side * .3, .98 - crouch, .14);
+    // the punching hand
+    let hp = mixV(mixV(flick(-1, 19), guardP, fp.guard), rest(-1), fp.over);
+    let poleP = vec(-.8, -1, -.3);
+    const pk = fp.punch;
+    if (pk) {
+      const cocked = pk.kind === 'hook' ? vec(-.36, sy + .05, -.03) : pk.kind === 'upper' ? vec(-.2, sy - .4, .14) : vec(-.12, sy, .16);
+      const aim = pk.kind === 'upper' ? head.clone().add(vec(0, -.11, -.02)) : head.clone().add(vec(-.04, -.02, -.05));
+      const target = reach(shP, aim, pk.kind === 'jab' ? .46 : .7);
+      hp = mixV(mixV(hp, cocked, pk.cock), target, pk.ext);
+      // a hook comes round from the side (out wide half way), an uppercut up from underneath
+      if (pk.kind === 'hook') { hp.x -= .17 * Math.sin(Math.PI * pk.ext); poleP = mixV(poleP, vec(-.9, .25, -.35), Math.max(pk.cock, pk.ext)); }
+      if (pk.kind === 'upper') { hp.z -= .08 * Math.sin(Math.PI * pk.ext); poleP = mixV(poleP, vec(-.5, -1, .1), Math.max(pk.cock, pk.ext)); }
+    }
+    // the holding hand: the collar of his jersey, up on his helmet to pull it off, back by his side over the loser
+    const collar = reach(shH, head.clone().add(vec(.02, -.3, -.1)), .64);
+    let hh = mixV(mixV(flick(1, 23), guardH, fp.guard), collar, fp.grab);
+    if (fp.pull > 0) hh = mixV(hh, reach(shH, head.clone().add(vec(0, .1, -.02)), .72), fp.pull);
+    if (fp.yank > 0) hh.add(vec(.06, -.16, -.26).multiplyScalar(fp.yank));
+    hh = mixV(hh, rest(1), fp.over);
+    const poleH = mixV(vec(.8, -1, -.3), vec(.9, -.4, -.2), fp.grab);
+    // back into his own frame (a lefty: mirrored), eased in from where the hands were
+    const toChar = (v: T.Vector3) => { v.x *= mx; return v; };
+    for (const [sd, t, pole] of [[P, hp, poleP], [H, hh, poleH]] as const) {
+      const cur = this.root.worldToLocal(this.bones['Hand' + sd].getWorldPosition(new T.Vector3()));
+      this.arm(sd, this.world(cur.lerp(toChar(t.clone()), w)), this.dirWorld(toChar(pole.clone())));
+    }
   }
 
   /**
@@ -1293,6 +1431,8 @@ export class PlayerFigure {
       // delay of game: the open hand across the chest, then straight out in front
       case 'delay': { const k = smooth(Math.min(1, Math.max(0, (t - .5) / .4))); R = vec(-sx + (sx * 1.6) * (1 - k), chest + .04 + .1 * k, front + .02 + .45 * k); PR = vec(0, 1, .1); break; }
       case 'shake': R = vec(-.1, chest - .14 + .035 * osc(13), front + .42); PR = poleDown(-1); break;
+      // breaking up a fight: both arms round the man in front of him (at his chest), tugging him back
+      case 'separate': { const tug = .03 * Math.sin(t * 7); L = vec(.2, chest + .02, front + .3 - tug); R = vec(-.2, chest + .02, front + .3 - tug); PL = vec(1, -.4, -.3); PR = vec(-1, -.4, -.3); break; }
       case 'ready': case 'drop': {
         // holding the puck out over the dot; the windup brings it up and back a little, the throw snaps it down past the
         // puck's height and the arm swings back as he backs off

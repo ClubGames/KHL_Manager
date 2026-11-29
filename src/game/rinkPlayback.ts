@@ -138,6 +138,8 @@ export type LiveMove = 'side' | 'toe' | 'between' | 'spin' | 'fake' | 'shoulder'
  * him), roughing (punches), boarding / checking from behind (both arms shoving him into the boards).
  */
 export type FoulMove = 'fHead' | 'fElbow' | 'fKnee' | 'fSlash' | 'fHigh' | 'fTrip' | 'fHook' | 'fHold' | 'fCross' | 'fRough' | 'fBoard';
+/** A fight (the move 'fight'): from the gloves dropped to the linesmen stepping in (s) — its progress 0…1 runs over it. */
+export const FIGHT_DUR = 5.2;
 /** How long each infraction takes (s): the move's progress 0…1 runs over it. */
 export const FOUL_MOVE_DUR: Record<FoulMove, number> = { fHead: .8, fElbow: .7, fKnee: .65, fSlash: .6, fHigh: .7, fTrip: .6, fHook: .9, fHold: .9, fCross: .6, fRough: 1.3, fBoard: .65 };
 /** The infraction move for a call (the KHL wording of the rinks and of the text simulation); null: a body check shows it (charging, interference) or nothing does. */
@@ -163,6 +165,8 @@ export type LiveFrame = { puck: Point; skaters: { id: string; side: 0 | 1; pos: 
   ctrl?: boolean; fall?: number; check?: number; poke?: number; deke?: number;
   /** the played match: a named move being acted out (deke kinds, body-check kinds, a stick lift) and its progress 0…1; a stagger after a hit 0…1 */
   move?: LiveMove; moveT?: number; stagger?: number;
+  /** a fight (move 'fight'): he is the one who wins it (the 3D choreography: who lands, whose helmet comes off) */
+  fightWin?: boolean;
   /** the jolt behind a stagger: the way he was knocked (unit vector, metres like `dir`) and how hard 0…1 */
   staggerDir?: { x: number; y: number }; staggerK?: number;
   /** the played match: a held stance and its blend 0…1; the manager's stickhandling (the blade forehand −1 … backhand 1 across him) */

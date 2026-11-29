@@ -13,6 +13,8 @@ import { RINK } from '../game/rinkGeometry';
  *    other end moves up to the red line. Nobody stands in the way: an official steps away from skaters and the puck.
  *  - Faceoffs: a linesman drops the puck (a referee at centre ice): he skates to the dot, bends over holding the
  *    puck out, drops it and backs away.
+ *  - Fights: the two linesmen wait a few metres off while the punches fly (nobody steps in while both are swinging),
+ *    then go in as it ends — each takes one man from behind, his arms round him, and pulls him off.
  *  - Calls, with the signals of the IIHF rule book: a delayed penalty — the arm straight up until the whistle; the
  *    penalty itself — the signal of the infraction (tripping, hooking, holding, slashing, interference, boarding,
  *    charging, high-sticking, roughing), then a point to the penalty box while he skates over to the timekeepers;
@@ -23,7 +25,9 @@ import { RINK } from '../game/rinkGeometry';
  * convention (0 = facing +x, angle = atan2(−dz, dx)). Pure (no three.js): the tests run it in Node.
  */
 export type Gesture = 'none' | 'armUp' | 'point' | 'goal' | 'trip' | 'hook' | 'hold' | 'slash' | 'interference' | 'boarding' | 'charging'
-  | 'highstick' | 'fist' | 'icing' | 'washout' | 'ready' | 'drop' | 'shake' | 'elbow' | 'head' | 'behind' | 'knee' | 'delay';
+  | 'highstick' | 'fist' | 'icing' | 'washout' | 'ready' | 'drop' | 'shake' | 'elbow' | 'head' | 'behind' | 'knee' | 'delay'
+  /** a linesman breaking up a fight: both arms round the man, pulling him off */
+  | 'separate';
 export type OfficialRole = 'ref' | 'line';
 export type Official = {
   role: OfficialRole; x: number; z: number; vx: number; vz: number;
@@ -94,6 +98,8 @@ export class OfficialCrew {
   /** the highest the puck has been in his hand at this faceoff (the windup lifts it) */
   private peak = 0;
   private stoppedAt = NaN;
+  /** a fight being broken up: the two men (this.crew[2] takes the first), till when the linesmen stay with them */
+  private fight: { ids: [string, string]; until: number; split: boolean } | null = null;
 
   constructor() {
     const mk = (role: OfficialRole, x: number, z: number): Inner => ({ role, x, z, vx: 0, vz: 0, heading: z > 0 ? Math.PI / 2 : -Math.PI / 2, phase: 0, gesture: 'none', gt: 0, aim: null,
@@ -183,9 +189,31 @@ export class OfficialCrew {
     if (f.stopped && Number.isNaN(this.stoppedAt)) this.stoppedAt = tau;
     if (!f.stopped) this.stoppedAt = NaN;
 
+    // a fight: who, and whether it is ending (the linesmen go in for the last of it — the KO and after)
+    const fighters = f.skaters.filter(s => s.move === 'fight' && !s.box);
+    if (fighters.length === 2) {
+      const ids: [string, string] = [fighters[0].id, fighters[1].id];
+      const same = this.fight && this.fight.ids.includes(ids[0]) && this.fight.ids.includes(ids[1]);
+      this.fight = { ids: same ? this.fight!.ids : ids, until: tau + 2.2, split: Math.max(fighters[0].moveT ?? 0, fighters[1].moveT ?? 0) > .74 };
+    } else if (this.fight && fighters.length === 1) { this.fight.split = true; this.fight.until = tau + 2.2; }
+    if (this.fight && (tau > this.fight.until || !f.stopped || fresh)) this.fight = null;
+    const fightNow = this.fight, fpos = fightNow ? fightNow.ids.map(id => posOf(id)) : null;
+    // (where each linesman goes: off to the side of the two of them, or in behind his man)
+    const fightSpot = (i: number): { x: number; z: number; man: { x: number; z: number } } | null => {
+      if (!fightNow || !fpos || !fpos[0] || !fpos[1] || (i !== 2 && i !== 3)) return null;
+      const a = fpos[0], b = fpos[1], cx = (a.x + b.x) / 2, cz = (a.z + b.z) / 2;
+      let ax = b.x - a.x, az = b.z - a.z; const al = Math.hypot(ax, az) || 1; ax /= al; az /= al;
+      const k = i === 2 ? 0 : 1, man = k ? b : a, sgn = k ? 1 : -1;
+      if (!fightNow.split) return { x: cx - az * 3.2 * sgn, z: cz + ax * 3.2 * sgn, man };
+      // behind his man (on the side away from the other one), a little off his shoulder
+      return { x: man.x + ax * sgn * .55 - az * .2 * sgn, z: man.z + az * sgn * .55 + ax * .2 * sgn, man };
+    };
+
     // positions
     const zone = Math.abs(puck.x) > BLUE ? Math.sign(puck.x) : 0;
     const targets = this.crew.map((o, i) => {
+      const fs = fightSpot(i);
+      if (fs) return { x: fs.x, z: fs.z };
       if (o.go && tau < o.go.until) return { x: o.go.x, z: o.go.z };
       if (o.go) o.go = null;
       if (i === this.dropper && dot) return dot;
@@ -199,9 +227,10 @@ export class OfficialCrew {
     });
     this.crew.forEach((o, i) => {
       let { x: tx, z: tz } = targets[i];
-      const dropping = i === this.dropper && !!dot;
-      // step out of the way: skaters (not around the dot the dropper skates to) and the puck
-      if (!dropping) {
+      const fs = fightSpot(i), breaking = !!fs && !!fightNow?.split;
+      const dropping = i === this.dropper && !!dot && !fs;
+      // step out of the way: skaters (not around the dot the dropper skates to, not the man he pulls off) and the puck
+      if (!dropping && !breaking) {
         for (const s of skaters) {
           const dx = tx - s.x, dz = tz - s.z, d = Math.hypot(dx, dz);
           if (d < 2.2) { const k = (2.2 - d) / (d || 1); tx += dx * k; tz += dz * k; }
@@ -215,18 +244,19 @@ export class OfficialCrew {
       if (fresh) { o.x = tx; o.z = tz; o.vx = o.vz = 0; }
       else if (dt > 0) {
         const dx = tx - o.x, dz = tz - o.z, d = Math.hypot(dx, dz);
-        const top = dropping ? (d > 6 ? 10.5 : 8) : 7.5, want = d > .05 ? Math.min(top, d * (dropping ? 2.2 : 1.4)) : 0;
-        const k = 1 - Math.exp(-dt * (dropping ? 5 : 3.2));
+        const quick = dropping || breaking;
+        const top = quick ? (d > 6 ? 10.5 : 8) : 7.5, want = d > .05 ? Math.min(top, d * (quick ? 2.4 : 1.4)) : 0;
+        const k = 1 - Math.exp(-dt * (quick ? 5 : 3.2));
         o.vx += ((d > 0 ? dx / d : 0) * want - o.vx) * k; o.vz += ((d > 0 ? dz / d : 0) * want - o.vz) * k;
         o.x += o.vx * dt; o.z += o.vz * dt;
         ({ x: o.x, z: o.z } = insideRink(o.x, o.z, .7));
         o.phase += Math.hypot(o.vx, o.vz) * dt / 3.1 * Math.PI * 2;
       }
       // facing: the play (the puck), the dot when dropping; along the way when skating fast far off
-      const look = dropping ? puck : o.go ? { x: o.go.x, z: o.go.z } : puck;
+      const look = fs ? fs.man : dropping ? puck : o.go ? { x: o.go.x, z: o.go.z } : puck;
       let head = Math.atan2(-(look.z - o.z), look.x - o.x);
       const v = Math.hypot(o.vx, o.vz);
-      if (v > 5.5 && !dropping) head = Math.atan2(-o.vz, o.vx);
+      if (v > 5.5 && !dropping && !fs) head = Math.atan2(-o.vz, o.vx);
       if (o.gesture === 'point' && o.aim) head = Math.atan2(-(o.aim.z - o.z), o.aim.x - o.x) + .9;
       const turn = fresh ? 1 : 1 - Math.exp(-dt * 6);
       let dh = head - o.heading; while (dh > Math.PI) dh -= Math.PI * 2; while (dh < -Math.PI) dh += Math.PI * 2;
@@ -237,6 +267,10 @@ export class OfficialCrew {
         const next = o.queue.shift();
         if (next) this.begin(o, next, tau); else { o.gesture = 'none'; o.aim = null; }
       }
+      // in behind his man: the arms round him (and out of it once the men are apart)
+      const atMan = breaking && Math.hypot(o.x - tx, o.z - tz) < .9;
+      if (atMan && o.gesture !== 'separate') this.begin(o, { g: 'separate', dur: 1e9 }, tau);
+      if (!atMan && o.gesture === 'separate') { o.gesture = 'none'; o.aim = null; }
       // at the dot: upright until the players are set, then bent over with the puck held out
       // (a penalty shot: bent over the centre spot the same way while he puts the puck down)
       const placing = f.psStage === 'place';
