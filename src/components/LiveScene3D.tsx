@@ -13,6 +13,7 @@ import { buildOutroProps, CUP_GRIP, type OutroProps } from './outroProps';
 import { announceCamera, announceGesture, ANNOUNCE, boxCamera, bumpCamera, bumpPlan, bumpPose, bumpReach, celebrateCamera, FACEOFF_CAM, faceoffCamera, GOAL_SHOW, goalReplay, mixCam, MOMENT_GAP, momentReplay, penaltyCaption, penaltyReplay, penaltyShotCaption, pickMoment, replayAngle, replayCamera, replayLength, replayTau, type BumpPlan, type ReplaySpec } from './liveShow';
 import { NET_X } from './replayMotion';
 import { liveCameraPose, toWorld, ZOOM, type LiveCamera } from './replayCameras';
+import { fallTilt, restOnIce, tiltGroup, trackFall, type FallState, type FallTrack } from './fallMotion';
 import { RINK } from '../game/rinkGeometry';
 import { benchSeat, boxSeat, BENCH, BOX, DOORS, TUNNEL } from './arenaBenches';
 
@@ -56,6 +57,8 @@ type Actor = {
   cSpeed?: number; seed?: number;
   /** the jolt of a hit he is staggering from (character space, eased in) */
   jolt?: { x: number; z: number; k: number };
+  /** a fall being followed (fallMotion.ts) */
+  fallTrack?: FallTrack;
 };
 /** A walk between the ice and a seat: from (fx, fz), through the door in the boards (or over the boards, `hop`). */
 type Trip = { fx: number; fz: number; t0: number; hop: boolean; dur: number; /** through this door in the boards (at a whistle the bench uses its doors) */ door?: { x: number; z: number }; /** entering: the share of the trip spent getting out of the bench */ out?: number;
@@ -861,7 +864,7 @@ export function LiveScene3D(props: Props) {
         const prevOf = new Map(fb.skaters.map(p => [p.id, p.pos])), prev2Of = new Map(fb2.skaters.map(p => [p.id, p.pos]));
         const alpha = 1 - Math.exp(-dTau * 9);
         let carrierW = 0;
-        const poses: { figure: PlayerFigure; args: Parameters<PlayerFigure['skate']> ; w: number; carrier: boolean }[] = [];
+        const poses: { figure: PlayerFigure; args: Parameters<PlayerFigure['skate']> ; w: number; carrier: boolean; down?: { a: Actor; fall: number; st: FallState; dive: boolean } }[] = [];
         const gp = goal ? goalPlay(ai, goal.tau) : undefined;
         for (const p of shown) {
           if (intro?.ids.has(p.id) || outro?.ids.has(p.id)) continue;
@@ -996,15 +999,17 @@ export function LiveScene3D(props: Props) {
           a.heading = jumped || firstFrame ? target : angleLerp(a.heading, target, Math.max(alpha, rel ? .35 : p.move === 'dive' ? .3 : 0));
           // knocked down (the rink's fall 0…1: tipping over, down, getting up): on his back, face first, or sideways
           // over the hip; the body rests on the ice a little above the skates' pivot
-          const fall = p.fall ?? 0, fk = p.fallKind ?? 'back';
+          const fall = p.fall ?? 0, fk = p.fallKind ?? 'back', fs = p.fallSide ?? 1;
           // a spin-o-rama: the whole body turns a full circle (toward his backhand side) and comes out facing ahead again
           const spinYaw = p.move === 'spin' ? -hand * Math.PI * 2 * smooth01(p.moveT ?? 0) : 0;
           // a dive: laid out flat along the way he slides, the body centred on his spot on the rink (the 2D man is the
-          // middle of the body that blocks), the stick swept out in front
-          const laid = p.move === 'dive' && fk === 'front' ? fall : 0, pitch = laid ? fall * 1.45 : fk === 'back' ? -fall * 1.38 : fk === 'front' ? fall * 1.3 : -fall * .25;
-          a.group.rotation.set(pitch, a.heading + spinYaw, fk === 'side' ? (p.fallSide ?? 1) * fall * 1.42 : 0);
-          if (fall > 0) a.group.position.y = .1 * Math.sin(fall * Math.PI / 2);
-          if (laid > 0) { a.group.position.x -= Math.cos(a.heading) * .85 * laid; a.group.position.z += Math.sin(a.heading) * .85 * laid; }
+          // middle of the body that blocks), the stick swept out in front; a fall: tipped over the way he goes down, like
+          // a body falling (fallMotion.ts) — rested on the ice after the pose
+          const diving = p.move === 'dive' && fk === 'front', laid = diving ? fall : 0;
+          const ft = trackFall(a.fallTrack, fall, tau, p.id); a.fallTrack = ft.track;
+          const tilt = fallTilt(fk, fs, fall, ft.st, diving), pitch = tilt.pitch;
+          if (fall > 0) a.group.position.y = a.fallTrack?.y ?? 0;
+          tiltGroup(a.group, a.heading + spinYaw, tilt);
           if (!a.figure) { a.group.position.y = Math.abs(Math.sin(a.phase)) * .04 * clamp(speed / 7, 0, 1); continue; }
           a.group.updateMatrixWorld(true);
           const h1 = Math.atan2(-(b.z - b2.z), b.x - b2.x), h2 = motionDir;
@@ -1070,12 +1075,19 @@ export function LiveScene3D(props: Props) {
             fallReach = smooth01(fall / .3) * (1 - smooth01((Math.hypot(local.x, local.z) - 1.7) / .7));
             if (fallReach > 0) reach = local.clone();
           }
-          poses.push({ figure: a.figure, args: [a.phase, amp * (1 - fall), shot, cheer, { bank, reach, reachWeight, jolt: a.jolt && a.jolt.k > .01 ? a.jolt : null, threat, tight, fallReach, kind: rel?.rel.kind, deke: p.deke, check: p.check, poke: p.poke, move: p.move, moveT: p.moveT, stagger: p.stagger, down: fall, pitch: laid ? pitch : undefined, pitchLift: laid ? a.group.position.y : undefined, gait, style: a.style, pump, kneel, t: tau - (goal?.tau ?? 0), stance: p.stance, stanceT: p.stanceT, handle: p.handle, now: tau }], w: reachWeight, carrier: f.carrier === p.id });
+          poses.push({ figure: a.figure, args: [a.phase, amp * (1 - fall), shot, cheer, { bank, reach, reachWeight, jolt: a.jolt && a.jolt.k > .01 ? a.jolt : null, threat, tight, fallReach, kind: rel?.rel.kind, deke: p.deke, check: p.check, poke: p.poke, move: p.move, moveT: p.moveT, stagger: p.stagger, down: fall, pitch: laid ? pitch : undefined, pitchLift: laid ? a.group.position.y : undefined, fall: fall > 0 && !laid ? { ...ft.st, kind: fk, side: fs } : undefined, gait, style: a.style, pump, kneel, t: tau - (goal?.tau ?? 0), stance: p.stance, stanceT: p.stanceT, handle: p.handle, now: tau }], w: reachWeight, carrier: f.carrier === p.id, down: fall > 0 ? { a, fall, st: ft.st, dive: diving } : undefined });
         }
         let blade: { x: number; z: number; w: number } | null = null;
-        for (const { figure, args, w, carrier } of poses) {
+        for (const { figure, args, w, carrier, down } of poses) {
           const o = args[4]!;
           figure.skate(args[0], args[1], args[2], args[3], { ...o, reachWeight: w >= carrierW - 1e-6 ? w : w * .35 });
+          // down: on the ice — whatever of him is lowest rests on it, nothing under it
+          if (down) {
+            const y = restOnIce(down.a.group, figure.iceGap(), down.fall, down.st, down.dive);
+            if (down.a.fallTrack) down.a.fallTrack.y = y;
+            down.a.group.updateMatrixWorld(true);
+            figure.keepStickOnIce(); // (lowered after the stick was placed: not into the ice with him)
+          }
           if (carrier && w > 0) { figure.bladeWorld(local); blade = { x: local.x, z: local.z, w }; }
         }
         // The carried puck sits on the blade of the 3D stick (the stick cups the rink AI's puck; what is left of the
