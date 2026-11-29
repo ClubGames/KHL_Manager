@@ -82,7 +82,7 @@ export type Settings = {
   touchShiftY: number;
   /** match sound (all of it synthesized in the app: sticks, boards, whistle, horn, the crowd, the organ) */
   sound: boolean;
-  /** master volume 0…1 */
+  /** master volume 0…1 (a slider, in steps of 5%) */
   soundVolume: number;
   /** how loud the crowd is */
   soundCrowd: 'off' | 'quiet' | 'normal' | 'loud';
@@ -91,7 +91,8 @@ export type Settings = {
   /** a played match: the clock while one side is short-handed — like the period, real time, or real time ×2 / ×4 */
   playPenaltyClock: PenaltyClock;
   /** the music of the menus (synthesized, not in the match screens): off / quiet / normal */
-  menuMusic: 'off' | 'quiet' | 'normal';
+  /** its volume 0…1 (a slider; 0 — off). Older saves had 'off' | 'quiet' | 'normal' (see sanitizeSettings) */
+  musicVolume: number;
   /** the soft clicks of the interface's buttons, tabs and switches (not the match controls) */
   uiSounds: boolean;
   /** a played match: the keys and gamepad buttons rebound by the player */
@@ -108,8 +109,8 @@ export function defaultSettings(): Settings {
     matchSpeed: 2, matchRink2d: true, matchView: '3d', matchCamera: 'broadcast', matchZoom: 1, matchMinimap: true, matchIntro: true, matchReplays: true, matchOutro: true, matchAdvice: true, simOpenReport: true, simConfirm: true,
     playPeriod: 5, playDifficulty: 'pro', playAutoSwitch: true, playTouch: 'auto', playPenaltyClock: 'period',
     touchSize: 1, touchAlpha: 'normal', touchLefty: false, touchStick: 'float', touchSkill: true, touchHaptics: true, touchShiftX: 0, touchShiftY: 0,
-    sound: true, soundVolume: .75, soundCrowd: 'normal', soundOrgan: true,
-    menuMusic: 'normal', uiSounds: true,
+    sound: true, soundVolume: .8, soundCrowd: 'normal', soundOrgan: true,
+    musicVolume: .6, uiSounds: true,
     controls: {},
   };
 }
@@ -135,7 +136,10 @@ export function sanitizeControls(raw: unknown): Controls {
 const CAMS: ReplayCamera[] = ['auto', 'broadcast', 'ice', 'net', 'goal', 'chase', 'end', 'sky', 'stands', 'corner', 'overhead', 'blue', 'rail', 'puck'];
 export const REPLAY_SPEEDS = [.25, .5, .75, 1, 1.5, 2];
 export const MATCH_ZOOMS = [.7, .85, 1, 1.2, 1.45];
-export const SOUND_VOLUMES = [.25, .5, .75, 1];
+/** a volume slider's value: 0…1 in steps of 5% (anything else — the default) */
+const volume = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.round(Math.min(1, Math.max(0, v)) * 20) / 20 : d);
+/** the menu music's volume of an older save («Выкл / Тихо / Обычно») */
+const OLD_MUSIC: Record<string, number> = { off: 0, quiet: .35, normal: .6 };
 export const TOUCH_SIZES = [.8, 1, 1.2, 1.4] as const;
 /** How far the on-screen buttons can be moved in from their corner, px. */
 export const TOUCH_SHIFT = { x: 160, y: 140 } as const;
@@ -161,8 +165,9 @@ export function sanitizeSettings(raw: unknown): Settings {
     touchSize: one('touchSize', TOUCH_SIZES), touchAlpha: one('touchAlpha', ['faint', 'normal', 'solid'] as const), touchLefty: bool('touchLefty'),
     touchStick: one('touchStick', ['float', 'fixed'] as const), touchSkill: bool('touchSkill'), touchHaptics: bool('touchHaptics'),
     touchShiftX: px('touchShiftX', TOUCH_SHIFT.x), touchShiftY: px('touchShiftY', TOUCH_SHIFT.y), playPenaltyClock: one('playPenaltyClock', ['period', 'real', 2, 4] as const),
-    sound: bool('sound'), soundVolume: one('soundVolume', SOUND_VOLUMES), soundCrowd: one('soundCrowd', ['off', 'quiet', 'normal', 'loud'] as const), soundOrgan: bool('soundOrgan'),
-    menuMusic: one('menuMusic', ['off', 'quiet', 'normal'] as const), uiSounds: bool('uiSounds'),
+    sound: bool('sound'), soundVolume: volume(r.soundVolume, d.soundVolume), soundCrowd: one('soundCrowd', ['off', 'quiet', 'normal', 'loud'] as const), soundOrgan: bool('soundOrgan'),
+    musicVolume: typeof r.musicVolume === 'number' ? volume(r.musicVolume, d.musicVolume) : typeof r.menuMusic === 'string' && r.menuMusic in OLD_MUSIC ? OLD_MUSIC[r.menuMusic] : d.musicVolume,
+    uiSounds: bool('uiSounds'),
     controls: sanitizeControls(r.controls),
   };
 }

@@ -202,7 +202,7 @@ let wanted = false;
 /** match screens open now (each silences the music while it is open) */
 let silencers = 0;
 
-const shouldPlay = () => { const s = getSettings(); return wanted && silencers === 0 && s.sound && s.menuMusic !== 'off'; };
+const shouldPlay = () => { const s = getSettings(); return wanted && silencers === 0 && s.sound && s.musicVolume > 0; };
 
 function start(e: E) {
   if (voice && voice.ctx === e.ctx) return;
