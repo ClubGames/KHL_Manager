@@ -10,7 +10,7 @@ import type {
   Player,
   Team,
 } from '../types';
-import { seasonDateObj } from './schedule';
+import { seasonDateObj, seasonEvents } from './schedule';
 import { isDefense, isForward, isGoalie } from './ratings';
 
 export const LTIR_MIN_DAYS = 14;
@@ -276,6 +276,12 @@ export function rollInjury(isG: boolean, medicalLevel: number, currentDay: numbe
 
 export function allStarTargetDay(regularSeasonDays: number): number {
   return Math.max(12, Math.min(Math.max(12, regularSeasonDays - 8), Math.round(regularSeasonDays * 0.62)));
+}
+
+/** All-Star day of the career: the `allstar` event of the mod's calendar, otherwise ~62% of the regular season. */
+export function allStarDay(state: Pick<GameState, 'calendarEvents' | 'calendarEventsSeason' | 'league'>, regularSeasonDays: number): number {
+  const ev = seasonEvents(state)?.find((e) => e.type === 'allstar');
+  return ev ? ev.day : allStarTargetDay(regularSeasonDays);
 }
 
 export function simulateAllStarWeekend(state: GameState): AllStarResult | null {

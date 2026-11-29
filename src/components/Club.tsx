@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { getCapSummary } from '../game/cap';
 import {
-  allStarTargetDay,
+  allStarDay,
   canPlaceInLtir,
   canPlayThroughInjury,
   computeHomeGateRevenue,
@@ -44,7 +44,7 @@ export function Club() {
 
   const avgLevel = ((fac.medical + fac.academy + fac.arena + fac.scouting) / 4).toFixed(1);
   const sampleHomeGate = computeHomeGateRevenue(fac.arena, s.phase === 'playoffs', false, 50);
-  const targetAsgDay = allStarTargetDay(regLen);
+  const targetAsgDay = allStarDay(s, regLen);
 
   return (
     <div className="space-y-4 fade-in" data-club-hub>

@@ -15,17 +15,28 @@ import {
   seasonDate,
   seasonDateObj,
   seasonDateOnly,
+  eventsOnDay,
+  seasonEvents,
   seasonWeekdayCap,
+  type SeasonEvent,
 } from '../game/schedule';
 import { getTradeWindowsSchedule, novemberTradeFreeze, tradeDeadline } from '../game/ai';
 import { getDerby } from '../game/derbies';
-import { allStarTargetDay } from '../game/medical';
+import { allStarDay } from '../game/medical';
 import { roundName, useGame } from '../game/state';
 import { Button, Empty, Modal, Panel, TeamLogo, Tag, useUI } from './ui';
 import { ShotMap } from './ShotMap';
 import { LineupPreview } from './LineupPreview';
 import { cn } from '../utils/cn';
 import { LG } from '../brand';
+
+const EVENT_BADGE: Record<SeasonEvent['type'], { label: string; cls: string }> = {
+  break: { label: 'Пауза', cls: 'bg-ice/15 text-ice' },
+  allstar: { label: 'Звёзды', cls: 'bg-gold/80 text-bg' },
+  deadline: { label: 'Дедлайн', cls: 'bg-red/80 text-white' },
+  freeze: { label: 'Мораторий', cls: 'bg-gold/25 text-gold' },
+  custom: { label: 'Событие', cls: 'bg-accent/80 text-white' },
+};
 
 function scoreTag(g: Game) {
   const r = g.result;
@@ -247,7 +258,12 @@ export function Schedule({ onPlay }: { onPlay: (g: Game) => void }) {
   const regLen = regularSeasonLength(s.schedule);
   const deadlineDay = tradeDeadline(s);
   const freeze = novemberTradeFreeze(s);
-  const asgDay = allStarTargetDay(regLen);
+  const asgDay = allStarDay(s, regLen);
+  // league dates from the mod's calendar (schedule.json `events`); null — the game's own dates
+  const events = seasonEvents(s);
+  const shownEvents = (events ?? []).filter((e) => e.from < regLen);
+  // the mod names the last day trades are allowed; the built-in deadline marks the first closed day
+  const deadlineMark = events?.find((e) => e.type === 'deadline')?.day ?? deadlineDay;
   const firstMatchDay = Math.max(0, s.schedule.findIndex((d) => d.length > 0));
   const windows = useMemo(() => getTradeWindowsSchedule(s), [s]);
 
@@ -359,6 +375,44 @@ export function Schedule({ onPlay }: { onPlay: (g: Game) => void }) {
         </div>
       </Panel>
 
+      {shownEvents.length > 0 && (
+        <Panel title={`Календарь ${LG()}: даты сезона`} right={<span className="text-xs text-muted">из календаря лиги (мода)</span>}>
+          <div className="flex overflow-x-auto no-scrollbar sm:flex-wrap gap-2 pb-0.5" data-calendar-events>
+            {shownEvents.map((e) => {
+              const status = s.phase !== 'season' || s.day > e.to ? 'past' : s.day >= e.from ? 'active' : 'upcoming';
+              const when =
+                e.type === 'allstar' || e.from === e.to
+                  ? seasonDateOnly(e.day, regLen, s.league.season)
+                  : `${seasonDateOnly(e.from, regLen, s.league.season)} — ${seasonDateOnly(Math.min(e.to, regLen - 1), regLen, s.league.season)}`;
+              return (
+                <button
+                  key={e.index}
+                  type="button"
+                  data-calendar-event={e.type}
+                  title={e.note ?? e.title}
+                  onClick={() => {
+                    const dt = seasonDateObj(e.day, regLen, s.league.season);
+                    setSelMonthKey(`${dt.getFullYear()}-${String(dt.getMonth()).padStart(2, '0')}`);
+                    setSelectedDay(e.day);
+                    setView('grid');
+                  }}
+                  className={cn(
+                    'text-left rounded-lg border px-2.5 py-1.5 text-xs min-w-[180px] sm:min-w-0 shrink-0 cursor-pointer hover:border-accent/60',
+                    status === 'active' ? 'border-accent/60 bg-accent/10' : status === 'past' ? 'border-line/50 bg-bg/40 opacity-60' : 'border-line bg-panel2/50'
+                  )}
+                >
+                  <div className="flex items-center gap-1.5">
+                    <span className={cn('px-1 py-0.5 rounded text-[9px] font-bold uppercase', EVENT_BADGE[e.type].cls)}>{EVENT_BADGE[e.type].label}</span>
+                    <span className="font-semibold text-ice truncate">{e.title}</span>
+                  </div>
+                  <div className="text-[11px] text-muted mt-0.5">{when}</div>
+                </button>
+              );
+            })}
+          </div>
+        </Panel>
+      )}
+
       {/* Toolbar */}
       <div className="flex items-center gap-2 flex-wrap">
         <div className="inline-flex rounded-sm border border-line bg-panel p-0.5">
@@ -461,9 +515,13 @@ export function Schedule({ onPlay }: { onPlay: (g: Game) => void }) {
                 const scoreTail = ur?.so ? ' Б' : ur?.ot ? ' ОТ' : '';
                 const derby = userGame ? getDerby(s.teams[userGame.home], s.teams[userGame.away]) : null;
 
-                const isDeadline = dayIdx === deadlineDay;
+                const isDeadline = dayIdx === deadlineMark;
                 const inFreeze = freeze !== null && dayIdx !== null && dayIdx >= freeze[0] && dayIdx < freeze[1];
                 const isWinterOpen = freeze !== null && dayIdx === freeze[1];
+                const dayEvents = dayIdx === null ? [] : eventsOnDay(shownEvents, dayIdx);
+                const pauseEvent = dayEvents.find((e) => e.type === 'break' || e.type === 'allstar');
+                // one-day marks drawn on the cell (pauses only label empty days; the deadline has its own badge)
+                const markEvents = dayEvents.filter((e) => e.type === 'custom' || (e.type === 'allstar' && e.day === dayIdx));
                 const dateCls = cn('font-display text-xs sm:text-sm font-bold tabular-nums leading-none', isToday ? 'text-accent' : weekend ? 'text-gold' : 'text-ice');
 
                 return (
@@ -523,14 +581,19 @@ export function Schedule({ onPlay }: { onPlay: (g: Game) => void }) {
                           {!isToday && games.length > 0 && <span className="hidden sm:inline text-[10px] text-muted tabular-nums">{games.length} м.</span>}
                         </div>
                         <div className="hidden sm:block text-[10px] text-muted/60 leading-tight">
-                          {dayIdx === null ? '' : dayIdx < regLen && games.length === 0 ? (dayIdx === asgDay ? 'Матч звёзд' : dayIdx < firstMatchDay ? 'до старта' : `пауза ${LG()}`) : 'выходной клуба'}
+                          {dayIdx === null ? '' : dayIdx < regLen && games.length === 0 ? (dayIdx === asgDay ? (pauseEvent?.type === 'allstar' ? pauseEvent.title : 'Матч звёзд') : dayIdx < firstMatchDay ? 'до старта' : pauseEvent ? pauseEvent.title : `пауза ${LG()}`) : 'выходной клуба'}
                         </div>
                       </div>
                     )}
 
                     {/* Trade window milestones */}
-                    {(isDeadline || inFreeze || isWinterOpen) && (
-                      <div className={cn('hidden sm:block absolute left-1 right-1 top-5')}>
+                    {(isDeadline || inFreeze || isWinterOpen || markEvents.length > 0) && (
+                      <div className={cn('hidden sm:block absolute left-1 right-1 top-5 space-y-0.5')}>
+                        {markEvents.map((e) => (
+                          <span key={e.index} data-calendar-mark={e.type} title={e.note ?? e.title} className={cn('block text-[9px] font-bold uppercase px-1 py-0.5 rounded truncate', EVENT_BADGE[e.type].cls)}>
+                            {e.title}
+                          </span>
+                        ))}
                         {isDeadline && <span className="block text-[9px] font-bold uppercase px-1 py-0.5 rounded bg-red/80 text-white truncate">Дедлайн {LG()}</span>}
                         {isWinterOpen && <span className="block text-[9px] font-bold uppercase px-1 py-0.5 rounded bg-good/80 text-white truncate">Зимнее окно</span>}
                         {inFreeze && !isDeadline && <span className="block text-[9px] uppercase px-1 py-0.5 rounded bg-gold/25 text-gold truncate">Мораторий</span>}

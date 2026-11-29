@@ -357,17 +357,28 @@ const roster = {
 };
 const mod = {
   name: 'ХЛ — Хоккейная Лига 2026/27',
-  description: 'Стандартная лига игры: 24 вымышленных клуба из вымышленных городов в двух конференциях и четырёх дивизионах, вымышленные игроки и тренеры, собственные эмблемы. Календарь на 68 матчей составляется автоматически.',
+  description: 'Стандартная лига игры: 24 вымышленных клуба из вымышленных городов в двух конференциях и четырёх дивизионах, вымышленные игроки и тренеры, собственные эмблемы. Календарь на 68 матчей составляется автоматически вокруг пауз из schedule.json.',
   author: 'ClubGames',
   version: '1.0',
   cover: 'cover.svg',
   roster: 'roster.json',
-  schedule: null,
+  schedule: 'schedule.json',
+};
+// League dates (the KHL's 2026/27 calendar): the game builds the games around these pauses.
+const calendar = {
+  season: '2026/27',
+  events: [
+    { type: 'break', from: '2026-12-07', to: '2026-12-14', title: 'Турнир сборных', note: 'Декабрьская пауза на международный турнир сборных.' },
+    { type: 'break', from: '2026-12-31', to: '2027-01-02', title: 'Новогодняя пауза' },
+    { type: 'deadline', date: '2027-01-25', title: 'Дедлайн обменов', note: 'Последний день обменов и дозаявок (до 23:59).' },
+    { type: 'allstar', date: '2027-02-07', from: '2027-02-05', to: '2027-02-08', title: 'Неделя звёзд' },
+  ],
 };
 
 rmSync(OUT, { recursive: true, force: true });
 mkdirSync(`${OUT}/logos`, { recursive: true });
 writeFileSync(`${OUT}/mod.json`, JSON.stringify(mod, null, 2) + '\n');
+writeFileSync(`${OUT}/schedule.json`, `{\n  "season": "${calendar.season}",\n  "events": [\n${calendar.events.map((e) => '    ' + JSON.stringify(e)).join(',\n')}\n  ]\n}\n`);
 writeFileSync(`${OUT}/roster.json`, JSON.stringify(roster, null, 1) + '\n');
 writeFileSync(`${OUT}/cover.svg`, cover());
 for (const c of CLUBS) writeFileSync(`${OUT}/logos/${c.id}.svg`, emblem(c));

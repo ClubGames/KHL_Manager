@@ -1,4 +1,4 @@
-import type { Game } from '../types';
+import type { CalendarEvent, CalendarEventType, Game, GameState } from '../types';
 
 export const WEEKDAY_CAP_RU = ['Вс', 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб'] as const;
 export const WEEKDAY_SHORT_RU = ['вс', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб'] as const;
@@ -108,7 +108,10 @@ export function buildMatchups(teams: ScheduleTeam[], gamesPerTeam: number, rand:
  * 2–4 games (never more than 5), road trips stay in one region where possible, and the meetings of a
  * pair are spread through the season.
  */
-export function buildSchedule(teamsIn: (string | ScheduleTeam)[], gamesPerTeam: number, firstId = 1, season = '2025/26'): { days: Game[][]; nextId: number } {
+/**
+ * `breaks` — pause days [from, to] (inclusive) from the mod's calendar events; they replace the built-in pauses.
+ */
+export function buildSchedule(teamsIn: (string | ScheduleTeam)[], gamesPerTeam: number, firstId = 1, season = '2025/26', breaks?: [number, number][]): { days: Game[][]; nextId: number } {
   const teams: ScheduleTeam[] = teamsIn.map((t) => (typeof t === 'string' ? { id: t } : t));
   const n = teams.length;
   if (n < 2) return { days: [], nextId: firstId };
@@ -122,7 +125,7 @@ export function buildSchedule(teamsIn: (string | ScheduleTeam)[], gamesPerTeam: 
   const lay = seasonLayout(gamesPerTeam, season);
   const D = Math.max(lay.days, Math.ceil((total / Math.max(1, Math.floor(n / 2))) * 1.6) + lay.start);
   const off = new Array<boolean>(D).fill(false);
-  for (const [a, b] of lay.breaks) for (let d = a; d <= b && d < D; d++) if (d >= 0) off[d] = true;
+  for (const [a, b] of breaks ?? lay.breaks) for (let d = a; d <= b && d < D; d++) if (d >= 0) off[d] = true;
   for (let d = 0; d < lay.start; d++) off[d] = true;
   const playable: number[] = [];
   for (let d = 0; d < D; d++) if (!off[d]) playable.push(d);
@@ -293,7 +296,25 @@ export interface ScheduleFile {
   season?: string;
   /** Length of the regular season in calendar days counted from September 1 (pause days included). */
   days?: number;
+  /** may be left out when the file only brings `events`: the game then builds the games around them */
   games: ScheduleFileGame[];
+  events?: ScheduleFileEvent[];
+}
+/**
+ * `schedule.json` `events[]`: league dates. `date` — one day; `from`/`to` — a span (inclusive).
+ * - `break`    pause without games (generated calendars leave these days empty);
+ * - `allstar`  All-Star game on `date` (`from`/`to` — the pause around it, default the day before and after);
+ * - `deadline` last day trades are allowed;
+ * - `freeze`   trade moratorium `from`..`to`;
+ * - `custom`   anything else to show in the calendar and the news.
+ */
+export interface ScheduleFileEvent {
+  type: CalendarEventType;
+  date?: string;
+  from?: string;
+  to?: string;
+  title?: string;
+  note?: string;
 }
 
 const DAY_MS = 86400000;
@@ -314,6 +335,106 @@ export function scheduleDateToDay(date: string, season = '2025/26'): number {
   return Math.round((t - Date.UTC(seasonStartYear(season), 8, 1)) / DAY_MS);
 }
 
+const EVENT_TYPES: Record<string, CalendarEventType> = {
+  break: 'break', pause: 'break', пауза: 'break',
+  allstar: 'allstar', 'all-star': 'allstar', asg: 'allstar', 'матч звёзд': 'allstar', 'матч звезд': 'allstar',
+  deadline: 'deadline', дедлайн: 'deadline',
+  freeze: 'freeze', moratorium: 'freeze', мораторий: 'freeze',
+  custom: 'custom', event: 'custom', событие: 'custom',
+};
+const EVENT_TITLES: Record<CalendarEventType, string> = { break: 'Пауза', allstar: 'Матч звёзд', deadline: 'Дедлайн обменов', freeze: 'Мораторий на обмены', custom: 'Событие' };
+const isoOk = (v: unknown) => typeof v === 'string' && Number.isFinite(scheduleDateToDay(v, '2000/01'));
+
+/**
+ * `events` of a calendar file → calendar events of the career. Broken entries are skipped with a warning;
+ * `events` that are absent give undefined (the game keeps its own dates), an empty list — a season without events.
+ */
+export function parseCalendarEvents(json: unknown, season: string): { events?: CalendarEvent[]; warnings: string[] } {
+  const warnings: string[] = [];
+  const root = json as Partial<ScheduleFile> | null;
+  if (!root || Array.isArray(json) || !Array.isArray(root.events)) return { warnings };
+  const fileSeason = typeof root.season === 'string' ? root.season.trim() : '';
+  if (fileSeason && seasonStartYear(fileSeason) !== seasonStartYear(season)) {
+    warnings.push(`Календарь: события составлены на сезон ${fileSeason}, а ростер — на ${season}; используются даты игры`);
+    return { warnings };
+  }
+  const events: CalendarEvent[] = [];
+  root.events.forEach((e: any, i: number) => {
+    const where = `Календарь, событие №${i + 1}`;
+    const type = EVENT_TYPES[String(e?.type ?? '').trim().toLowerCase()];
+    if (!type) return warnings.push(`${where}: неизвестный тип «${e?.type}» (break, allstar, deadline, freeze, custom)`);
+    const date = e?.date, from = e?.from ?? date, to = e?.to ?? from;
+    for (const v of [date, from, to]) if (v !== undefined && !isoOk(v)) return warnings.push(`${where}: дата «${v}» не в формате ГГГГ-ММ-ДД`);
+    if (from === undefined) return warnings.push(`${where}: нет даты (date или from/to)`);
+    const a = scheduleDateToDay(from, season), b = scheduleDateToDay(to, season);
+    if (b < a) return warnings.push(`${where}: конец ${to} раньше начала ${from}`);
+    if (a < 0 || b > 400) return warnings.push(`${where}: даты ${from}–${to} вне сезона ${season}`);
+    let day = date ?? (type === 'deadline' ? to : from);
+    if (type === 'allstar' && date === undefined) day = scheduleDayToDate(Math.round((a + b) / 2), season);
+    const d = scheduleDateToDay(day, season);
+    if (d < a || d > b) return warnings.push(`${where}: день ${day} вне промежутка ${from}–${to}`);
+    const title = typeof e?.title === 'string' && e.title.trim() ? e.title.trim() : EVENT_TITLES[type];
+    const note = typeof e?.note === 'string' && e.note.trim() ? e.note.trim() : undefined;
+    // an All-Star game given by its day alone takes the usual three-day pause
+    const span = type === 'allstar' && e?.from === undefined && e?.to === undefined ? [scheduleDayToDate(d - 1, season), scheduleDayToDate(d + 1, season)] : [from, to];
+    events.push({ type, title, ...(note ? { note } : {}), from: span[0], to: span[1], date: day });
+  });
+  for (const t of ['allstar', 'deadline', 'freeze'] as const) if (events.filter((e) => e.type === t).length > 1) warnings.push(`Календарь: событий «${t}» несколько — используется первое`);
+  return { events, warnings };
+}
+
+/** A calendar event placed on the days of the current season. */
+export interface SeasonEvent {
+  type: CalendarEventType;
+  title: string;
+  note?: string;
+  /** first and last day (inclusive) */
+  from: number;
+  to: number;
+  /** All-Star game day / last day of trades / `from` */
+  day: number;
+  /** position in `calendarEvents` */
+  index: number;
+}
+
+/** Day of `iso` moved by `years` (29 February → 28 February) for `season`. */
+function shiftedDay(iso: string, years: number, season: string): number {
+  const [y, m, d] = iso.split('-').map(Number);
+  const t = Date.UTC(y + years, m - 1, Math.min(d, new Date(Date.UTC(y + years, m, 0)).getUTCDate()));
+  return Math.round((t - Date.UTC(seasonStartYear(season), 8, 1)) / DAY_MS);
+}
+
+const eventsCache = new WeakMap<CalendarEvent[], { key: string; out: SeasonEvent[] }>();
+/**
+ * The career's calendar events on the days of the current season (later seasons keep the dates: 7–14 December stays
+ * 7–14 December). Null when the career has no events — the game then uses its own dates.
+ */
+export function seasonEvents(state: Pick<GameState, 'calendarEvents' | 'calendarEventsSeason' | 'league'>): SeasonEvent[] | null {
+  const list = state.calendarEvents;
+  if (!list) return null;
+  const season = state.league.season;
+  const key = `${season}|${state.calendarEventsSeason ?? ''}`;
+  const hit = eventsCache.get(list);
+  if (hit && hit.key === key) return hit.out;
+  const years = seasonStartYear(season) - seasonStartYear(state.calendarEventsSeason ?? season);
+  const out = list.map((e, index) => ({
+    type: e.type, title: e.title, ...(e.note ? { note: e.note } : {}),
+    from: shiftedDay(e.from, years, season), to: shiftedDay(e.to, years, season), day: shiftedDay(e.date, years, season), index,
+  }));
+  eventsCache.set(list, { key, out });
+  return out;
+}
+
+/** Pause days of the events (pauses and the All-Star break) for the calendar generator; undefined — no events. */
+export function eventBreaks(events: SeasonEvent[] | null): [number, number][] | undefined {
+  return events ? events.filter((e) => e.type === 'break' || e.type === 'allstar').map((e) => [e.from, e.to] as [number, number]) : undefined;
+}
+
+/** Events covering a day (several may overlap). */
+export function eventsOnDay(events: SeasonEvent[] | null, day: number): SeasonEvent[] {
+  return events ? events.filter((e) => day >= e.from && day <= e.to) : [];
+}
+
 /** A generated (or played) regular season written out as a calendar file. */
 export function scheduleToFile(days: Game[][], season: string): ScheduleFile {
   const games: ScheduleFileGame[] = [];
@@ -325,6 +446,7 @@ export function scheduleToFile(days: Game[][], season: string): ScheduleFile {
 /** Compact, diff-friendly text of a calendar file: one game per line. */
 export function scheduleFileText(f: ScheduleFile): string {
   const head = [f.season !== undefined ? `  "season": ${JSON.stringify(f.season)},` : '', f.days !== undefined ? `  "days": ${f.days},` : ''].filter(Boolean);
+  if (f.events) head.push(`  "events": [\n${f.events.map((e) => `    ${JSON.stringify(e)}`).join(',\n')}\n  ],`);
   const rows = f.games.map((g) => `    ${JSON.stringify({ date: g.date, home: g.home, away: g.away })}`);
   return `{\n${head.join('\n')}${head.length ? '\n' : ''}  "games": [\n${rows.join(',\n')}\n  ]\n}\n`;
 }

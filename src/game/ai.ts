@@ -8,6 +8,7 @@ import { isU20DefenseLimiter, isU20ForwardLimiter } from './dynasty';
 import { activeKhlCount, teamVhlCapRelief } from './khlRules';
 import { isUnavailable } from './medical';
 import { LG } from '../brand';
+import { seasonEvents } from './schedule';
 
 export const byOvr = (a: Player, b: Player) => b.overall - a.overall || a.age - b.age;
 export const groupOf = (p: Player): 'F' | 'D' | 'G' => (isGoalie(p) ? 'G' : isDefense(p) ? 'D' : 'F');
@@ -269,17 +270,38 @@ export function regularDays(state: GameState): number {
   const i = state.schedule.findIndex((d) => d.length > 0 && d[0].kind === 'playoff');
   return i < 0 ? state.schedule.length : i;
 }
-/** First day on which trades are no longer allowed (about two thirds of the regular season, as in the KHL's late-December deadline). */
+/**
+ * First day on which trades are no longer allowed: the day after the `deadline` event of the mod's calendar,
+ * otherwise about two thirds of the regular season.
+ */
 export function tradeDeadline(state: GameState): number {
-  return Math.floor(regularDays(state) * 0.66);
+  const reg = regularDays(state);
+  const ev = seasonEvents(state)?.find((e) => e.type === 'deadline');
+  if (ev) return Math.max(1, Math.min(reg, ev.day + 1));
+  return Math.floor(reg * 0.66);
 }
 
-/** International pause / trade moratorium in early November (for full-length seasons). */
+/**
+ * Trade moratorium [first day, first day after]: the `freeze` event of the mod's calendar (a calendar with events
+ * but no moratorium has none), otherwise the international pause in early November (for full-length seasons).
+ */
 export function novemberTradeFreeze(state: GameState): [number, number] | null {
   const reg = regularDays(state);
+  const events = seasonEvents(state);
+  if (events) {
+    const ev = events.find((e) => e.type === 'freeze');
+    if (!ev) return null;
+    const a = Math.max(1, ev.from), b = Math.min(ev.to + 1, tradeDeadline(state));
+    return b > a ? [a, b] : null;
+  }
   if (reg < 80) return null;
   const start = Math.floor(reg * 0.39);
   return [start, Math.min(start + 5, tradeDeadline(state) - 10)];
+}
+
+/** Name of the moratorium: the event's title or the national-team pause. */
+export function tradeFreezeTitle(state: GameState): string {
+  return seasonEvents(state)?.find((e) => e.type === 'freeze')?.title ?? 'Пауза сборных (мораторий)';
 }
 
 export interface TradeWindowPeriod {
@@ -319,12 +341,12 @@ export function getTradeWindowsSchedule(state: GameState): TradeWindowPeriod[] {
     });
     out.push({
       id: 'freeze',
-      title: 'Пауза сборных (мораторий)',
+      title: tradeFreezeTitle(state),
       open: false,
       startDay: freeze[0],
       endDay: freeze[1] - 1,
       status: statusOf(freeze[0], freeze[1] - 1),
-      note: 'Временный мораторий на обмены на время международного окна сборных.',
+      note: seasonEvents(state)?.find((e) => e.type === 'freeze')?.note ?? 'Временный мораторий на обмены на время международного окна сборных.',
     });
     out.push({
       id: 'winter',
@@ -380,8 +402,8 @@ export function tradeWindow(state: GameState): { open: boolean; daysLeft: number
         open: false,
         daysLeft: Math.max(0, deadline - state.day),
         windowId: 'freeze',
-        windowTitle: 'Пауза сборных (мораторий)',
-        text: `Мораторий на обмены на время паузы сборных (ещё ${freezeLeft} дн.). До дедлайна обменов: ${deadline - state.day} дн.`,
+        windowTitle: tradeFreezeTitle(state),
+        text: `${seasonEvents(state) ? `${tradeFreezeTitle(state)}: обмены запрещены` : 'Мораторий на обмены на время паузы сборных'} (ещё ${freezeLeft} дн.). До дедлайна обменов: ${deadline - state.day} дн.`,
       };
     }
     const left = deadline - state.day;
