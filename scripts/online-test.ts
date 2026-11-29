@@ -235,6 +235,13 @@ await test('the shootout online: played on the ice, each player shoots only for 
   assert.equal(toasts.filter(t => t.startsWith('guest:') && t.includes('буллит')).length, att.length, 'a toast on the guest for every attempt');
   assert.equal(Math.abs(host.view.score[0] - host.view.score[1]), 1, 'decided by one');
   assert.equal(host.view.beyond, 'Б');
+  // the post-match show: both screens get it (the winners, the star of the match from the winning side)
+  const o = host.view.outro!;
+  assert.ok(o, 'the post-match show');
+  assert.equal(o.end, 'so'); assert.equal(o.kind, 'win'); assert.deepEqual(o.score, host.view.score);
+  assert.equal(o.winner, host.view.score[0] > host.view.score[1] ? 0 : 1);
+  assert.ok(!o.star || (o.winner ? gctx.away : gctx.home).players.includes(o.star), 'the star from the winners');
+  assert.deepEqual(guest.view.outro, JSON.parse(JSON.stringify(o)), 'the guest has the same show');
   host.next(); guest.next(); await sleep(20);
   assert.equal(host.view.phase, 'final'); assert.equal(guest.view.phase, 'final');
   assert.deepEqual(guest.view.score, host.view.score);

@@ -3,6 +3,7 @@
 // numbers refuse to play each other (the lobby says which one has to be updated).
 import type { GameEvent, Lineup, Player } from '../types';
 import type { PadState, PenaltyClock, PlayOut, RinkFrame, RinkTick, Side } from '../game/playRink';
+import type { OutroSpec } from '../components/matchOutro';
 
 export const PROTO = 3;
 /** TCP port of the host's game; the UDP port its «game here» beacons go to (see lan.ts). */
@@ -58,6 +59,8 @@ export interface MatchView {
   held?: boolean;
   /** a shootout / overtime finish */
   beyond: '' | 'ОТ' | 'Б';
+  /** the match over: the post-match show both screens play on the last picture (the winners, the handshakes) */
+  outro?: OutroSpec;
 }
 
 /** The options the host built the period's rink with (the guest builds its copy from the same). */

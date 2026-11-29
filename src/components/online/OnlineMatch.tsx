@@ -77,6 +77,8 @@ export function OnlineMatch({ session, packs, onLobby, onLeave }: { session: Onl
     const send = (m: Parameters<OnlineSession['send']>[0]) => session.send(m);
     return role === 'host' ? new HostMatch(ctx, send, ev) : new GuestMatch(ctx, send, ev);
   }, [ctx, role, session, mySide, P, ticker]);
+  // (development builds: the probes reach the match — the host's books and rink)
+  if (import.meta.env.DEV) (window as unknown as { __onlineMatch?: MatchSide }).__onlineMatch = side;
   useEffect(() => {
     session.setMatchHandler((m) => side.onMessage(m));
     if (side instanceof HostMatch) side.begin();
@@ -86,6 +88,12 @@ export function OnlineMatch({ session, packs, onLobby, onLeave }: { session: Onl
   const touchUI = settings.playTouch === 'on' || (settings.playTouch === 'auto' && typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches);
   const device = detectDevice(padOn, touchUI);
   const playing = view.phase === 'playing';
+  // the match over: the post-match show on the last picture (each screen its own: skipping it holds nobody up), then
+  // the series' board / the final
+  const [outroDone, setOutroDone] = useState(false);
+  const over = view.status === 'done' && (view.phase === 'final' || view.phase === 'shootout');
+  const outro = over && !outroDone && view.outro && settings.matchOutro && settings.matchView === '3d' && rink ? view.outro : null;
+  const endOutro = () => setOutroDone(true);
   // the menu: online the match never stops for it — the other player plays on, the AI skates this team meanwhile
   const [menu, setMenu] = useState(false);
   const paused = menu;
@@ -255,7 +263,7 @@ export function OnlineMatch({ session, packs, onLobby, onLeave }: { session: Onl
       </header>
 
       {/* Situation strip */}
-      {playing && hud && (ppSide !== null || hud.men[0] !== 5 || hud.men[1] !== 5 || hud.delayed !== null || hud.pulled || hud.faceoff) && (
+      {playing && hud && !hud.so && (ppSide !== null || hud.men[0] !== 5 || hud.men[1] !== 5 || hud.delayed !== null || hud.pulled || hud.faceoff) && (
         <div className="absolute left-1/2 -translate-x-1/2 top-[calc(env(safe-area-inset-top)+3.4rem)] z-20 flex items-center justify-center gap-2 text-[11px] px-2 py-0.5 rounded-sm bg-black/55 text-white pointer-events-none" data-play-strip>
           {ppSide !== null && <span className={cn('rounded-sm px-1.5 font-semibold', ppSide === mySide ? 'bg-ok/15 text-ok' : 'bg-accent/15 text-accent')}>{ppSide === mySide ? 'Большинство' : 'Меньшинство'} {hud.men[mySide]}×{hud.men[1 - mySide]} · {fmtClock(Math.ceil(ppLeft))}</span>}
           {ppSide === null && hud.men[0] !== 5 && <span className="rounded-sm px-1.5 bg-amber/15 text-amber font-semibold">{hud.men[0]} на {hud.men[1]}</span>}
@@ -274,7 +282,7 @@ export function OnlineMatch({ session, packs, onLobby, onLeave }: { session: Onl
         onPointerCancel={() => { mouse.current = { ...newMouse(), x: mouse.current.x, y: mouse.current.y, at: mouse.current.at }; }}
         onContextMenu={(e) => { if (playing) e.preventDefault(); }}>
         {rink ? (
-          <LiveRink fill className="flex-1 min-h-0 rounded-none border-0" ticker={ticker} ids={[[], []]} goalies={[null, null]} event={null} home={H} away={A} players={P} ai={rink} running={playing} roster={roster3d} allow3d={!replay} bare minimap={!touchUI} intro={view.period === 1} />
+          <LiveRink fill className="flex-1 min-h-0 rounded-none border-0" ticker={ticker} ids={[[], []]} goalies={[null, null]} event={null} home={H} away={A} players={P} ai={rink} running={playing || !!outro} roster={roster3d} allow3d={!replay} bare minimap={!touchUI} intro={view.period === 1} outro={outro} onOutroEnd={endOutro} />
         ) : <div className="flex-1 bg-[#0a1828]" />}
 
         {playing && hud && (
@@ -377,7 +385,7 @@ export function OnlineMatch({ session, packs, onLobby, onLeave }: { session: Onl
         </Sheet>
       )}
 
-      {view.phase === 'shootout' && (
+      {view.phase === 'shootout' && !outro && (
         <Sheet>
           <h2 className="font-display text-xl mb-2">Буллиты</h2>
           <ShootoutBoard events={view.soEvents as GameEvent[]} home={H} away={A} players={P} className="w-full" />
@@ -386,7 +394,7 @@ export function OnlineMatch({ session, packs, onLobby, onLeave }: { session: Onl
         </Sheet>
       )}
 
-      {view.phase === 'final' && (
+      {view.phase === 'final' && !outro && (
         <Sheet>
           <div className="text-[11px] uppercase tracking-[0.25em] text-muted mb-1">Сетевой матч · {myName} — {peerName}</div>
           <h2 className={cn('font-display text-3xl mb-1', iWon ? 'text-ok' : 'text-accent')} data-play-final>{iWon ? 'Победа!' : 'Поражение'}</h2>
