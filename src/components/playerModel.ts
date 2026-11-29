@@ -64,8 +64,16 @@ export type GoaliePose = {
   poke?: T.Vector3 | null; pokeWeight?: number;
   /** head and shoulders follow the puck beyond his body angle (rad, + to his left) */
   look?: number;
-  /** the frozen puck: caught in the glove (held up at the chest) or covered on the ice under him, 0..1 into it */
-  hold?: 'glove' | 'cover' | null; holdW?: number;
+  /** the frozen puck, 0..1 into it: caught in the glove (held up at the chest), covered on the ice under him (the
+   *  glove reaching out to it first, `reach`), pressed to his chest sitting back on his heels, lying on it */
+  hold?: 'glove' | 'cover' | 'clutch' | 'lie' | null; holdW?: number;
+  /** where the puck was when he went to cover it (character space): the glove reaches out there, then pulls it in */
+  reach?: T.Vector3 | null;
+  /** laid out forward 0..1 — the jump out at a loose puck, down on the ice after it (the caller pitches the body
+   *  forward onto the ice): legs straight back, the glove and the stick reaching out ahead */
+  dive?: number;
+  /** the caller's forward pitch of the whole body (rad): what is ahead on the ice is placed for it */
+  pitch?: number;
 };
 
 type Rest = { pos: T.Vector3; quat: T.Quaternion };
@@ -911,8 +919,11 @@ export class PlayerFigure {
     const sv = pose.save ? vec(pose.save.x * m, pose.save.y, pose.save.z) : null, w = sv ? smooth(pose.saveWeight ?? 0) : 0;
     let drop = clamp01(pose.drop), glove = 0, blocker = 0, padL = 0, padR = 0;
     const hw = pose.hold ? smooth(clamp01(pose.holdW ?? 1)) : 0, gHold = pose.hold === 'glove' ? hw : 0, cHold = pose.hold === 'cover' ? hw : 0;
-    // covering it: down in the butterfly, bent over the puck
-    drop = Math.max(drop, cHold);
+    const clHold = pose.hold === 'clutch' ? hw : 0, lHold = pose.hold === 'lie' ? hw : 0, dive = smooth(clamp01(pose.dive ?? 0));
+    // covering it: down in the butterfly, bent over the puck (the glove out to it first, then pulled in under him);
+    // pressed to his chest: sitting back on his heels, upright; lying on it: on his knees, the chest down on it
+    const raw = pose.hold === 'cover' ? clamp01(pose.holdW ?? 1) : 0, rOut = smooth(clamp01(raw * 2)), rIn = smooth(clamp01(raw * 2 - 1));
+    drop = Math.max(drop, cHold, clHold, lHold) * (1 - dive);
     if (sv && w > 0) {
       if (sv.y < .42) {
         drop = Math.max(drop, w); // along the ice: butterfly, the pad slides out toward a puck wide of him
@@ -925,14 +936,16 @@ export class PlayerFigure {
     const tpush = smooth((Math.abs(lat) - .35) / .4) * (1 - d) * (1 - w), dirP = Math.sign(lat) || 1;
     const crouch = lerp(.2, .5, d) + tpush * .06 - (glove + blocker) * (1 - d) * .04;
     const slide = (padL - padR) * .14 + lat * .05;
-    this.rig.position.set(slide, LIFT - crouch, -.08 * d);
-    const lean = lerp(.4, .18, d) + tpush * .1 + cHold * .42 - gHold * .08;
+    this.rig.position.set(slide, LIFT - crouch - clHold * .06 - lHold * .04, -.08 * d - clHold * .06);
+    // (reaching out to cover it he leans further over, then sits back over it)
+    const lean = (lerp(.4, .18, d) + tpush * .1 + cHold * .42) * (1 - dive) - gHold * .08 - clHold * .16 + lHold * .95 + (rOut - rIn) * .25;
     const reachX = sv ? Math.max(-1, Math.min(1, sv.x)) * w : 0; // leans into the save
     const look = Math.max(-.8, Math.min(.8, (pose.look ?? 0) * m));
     this.turn('Abdomen', _t1.setFromAxisAngle(Z, (-reachX * .32 - (padL - padR) * .1) * m).multiply(_t2.setFromAxisAngle(X, lean * .55)));
     this.turn('Torso', _t1.setFromAxisAngle(Y, look * .3 * m).multiply(_t2.setFromAxisAngle(X, lean * .3)));
     this.turn('Chest', _t1.setFromAxisAngle(Y, (look * .2 + reachX * .15) * m).multiply(_t2.setFromAxisAngle(X, lean * .2)));
-    this.turn('Neck', _t1.setFromAxisAngle(X, -lean * .9).multiply(_t2.setFromAxisAngle(Y, look * .45 * m)));
+    // (laid out on the ice he lifts his head to see ahead)
+    this.turn('Neck', _t1.setFromAxisAngle(X, -lean * .9 - dive * .75).multiply(_t2.setFromAxisAngle(Y, look * .45 * m * (1 - dive))));
     this.root.updateMatrixWorld(true);
     // Feet (glove-left frame): stance, butterfly, T-push (lead skate turned along the crease, the other one pushing), pad extension.
     const fy = lerp(.025 + LIFT * .2, .08, d), fx = lerp(.36, .62, d), fz = lerp(0, -.12, d);
@@ -945,6 +958,8 @@ export class PlayerFigure {
     }
     if (padL > 0) { feet[0].lerp(vec(1.08, .1, .06), padL); yaw[0] = lerp(yaw[0], 1.5, padL); }
     if (padR > 0) { feet[1].lerp(vec(-1.08, .1, .06), padR); yaw[1] = lerp(yaw[1], -1.5, padR); }
+    // laid out: the legs straight, a little apart, the skates' toes on the ice behind him
+    if (dive > 0) { feet[0].lerp(vec(.28, .02, -.12), dive); feet[1].lerp(vec(-.28, .02, -.12), dive); yaw[0] = lerp(yaw[0], .2, dive); yaw[1] = lerp(yaw[1], -.2, dive); }
     // Butterfly: knees together on the ice in front (the stretched leg keeps its knee off the ice).
     const knees: [T.Vector3, T.Vector3] = [vec(.12 + padL * .3, .1 + padL * .05, .26 - padL * .08), vec(-.12 - padR * .3, .1 + padR * .05, .26 - padR * .08)];
     const poles: [T.Vector3, T.Vector3] = [vec(.4, padL * .8, 1), vec(-.4, padR * .8, 1)];
@@ -964,16 +979,49 @@ export class PlayerFigure {
       top = mixV(top, vec(B.x + .15, B.y + .2, B.z - .1), blocker);
     }
     if (padR > 0) heel = mixV(heel, vec(-.75, 0, .45), padR * .7); // the paddle covers the post on a low blocker-side puck
+    // pressed to his chest: the blocker hand comes in over the glove, the blade stays on the ice in front
+    if (clHold > 0) { heel = mixV(heel, vec(-.32, 0, .5), clHold); top = mixV(top, vec(-.04, .92 - crouch * .4, .26), clHold); }
+    // lying on it: the stick flat along the ice beside him, the blocker hand down by the glove
+    if (lHold > 0) { heel = mixV(heel, vec(-.55, 0, .62), lHold); top = mixV(top, vec(-.12, .3, .42), lHold); }
+    // laid out: the stick out ahead along the ice at full stretch (the caller's pitch puts it on the ice: local y up the body)
+    // (a point `ahead` metres out along the ice at `up` metres height, in the pitched body's own frame)
+    const th = pose.pitch ?? 0, onIce = (x: number, ahead: number, up: number) => vec(x, up * Math.cos(th) + ahead * Math.sin(th), -up * Math.sin(th) + ahead * Math.cos(th));
+    // (the stick and the glove go out first, the body follows them down)
+    const reachOut = smooth(clamp01((pose.dive ?? 0) * 2.5));
+    if (reachOut > 0) { heel = mixV(heel, onIce(-.32, 2.0, 0), reachOut); top = mixV(top, onIce(-.26, 1.3, .35), reachOut); }
     const g = this.stick(this.mir(heel), this.mir(top), -1, -m);
     const stance = vec(.5, lerp(.9, .85, d) - crouch * .45 + .2 * d, .38);
     const gloveAt = sv ? vec(Math.max(.2, Math.min(1.15, sv.x)), Math.max(.25, Math.min(1.75, sv.y + .05)), Math.max(.15, Math.min(.65, sv.z + .1))) : stance;
     let gl = mixV(stance, gloveAt, glove);
     // the puck held: the glove closed up at his chest; covered: the glove flat on the ice in front, over the puck
     if (gHold > 0) gl = mixV(gl, vec(.26, 1.12 - crouch * .3, .3), gHold);
-    if (cHold > 0) gl = mixV(gl, vec(.04, .07, .5), cHold);
+    if (cHold > 0) {
+      if (pose.reach) {
+        // out to where the puck lies, then pulled in under his pads
+        const R = vec(Math.max(-.3, Math.min(1.1, pose.reach.x * m)), .07, Math.max(.3, Math.min(1.3, pose.reach.z)));
+        gl = mixV(mixV(gl, R, rOut), vec(.04, .07, .5), rIn);
+      } else gl = mixV(gl, vec(.04, .07, .5), cHold);
+    }
+    if (clHold > 0) gl = mixV(gl, vec(.07, .86 - crouch * .4, .3), clHold);
+    if (lHold > 0) gl = mixV(gl, vec(.08, .07, .4), lHold);
+    if (reachOut > 0) gl = mixV(gl, onIce(.34, 1.85, .22), reachOut);
     const left = this.mir(gl);
     const gp = this.mir(vec(1, -.8 + Math.max(glove, gHold) * .9, -.3)), bp = this.mir(vec(-1, -.8 + blocker * .7, -.3));
     if (m > 0) this.arms(left, g.top, gp, bp); else this.arms(g.top, left, bp, gp);
+  }
+
+  /**
+   * How far the figure (as posed, its group placed) must come up so that nothing of him is under the ice: the
+   * head, the chest, the hips, the knees and the skates with the gear around them (a fall, a dive, a goalie laid out
+   * on the ice). 0 when he is clear of it.
+   */
+  iceClearance(): number {
+    const clear: [string, number][] = [['Head', .12], ['Neck', .1], ['Chest', this.kit.goalie ? .2 : .14], ['Torso', .13], ['Abdomen', .12], ['Hips', .12],
+      ['LowerLegL', this.kit.goalie ? .13 : .07], ['LowerLegR', this.kit.goalie ? .13 : .07], ['FootL', .05], ['FootR', .05], ['ShoulderL', .1], ['ShoulderR', .1]];
+    let up = 0;
+    const w = new T.Vector3();
+    for (const [n, c] of clear) { const b = this.bones[n]; if (b) up = Math.max(up, c - b.getWorldPosition(w).y); }
+    return up;
   }
 
   /** Where the goalie's catching glove is in the world (the frozen puck goes there). */

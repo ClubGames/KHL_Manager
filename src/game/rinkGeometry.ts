@@ -33,7 +33,21 @@ export const RINK = {
   goalWidth: 1.83,
   goalHeight: 1.22,
   goalDepth: 1.12,
+  /**
+   * The goalkeeper's trapezoid behind each net (KHL since 2019/20, FHR markings): its lines run from the goal line
+   * 2.44 m outside the middle of each post to the end boards 3.35 m outside it — half widths from the long axis.
+   * Behind the goal line the goalie may play the puck only inside it (else a minor for delay of game).
+   */
+  trapezoid: { atGoalLine: 0.915 + 2.44, atBoards: 0.915 + 3.35 },
 } as const;
+
+/** Behind the goal line, inside the trapezoid: `behind` — metres past the goal line toward the end boards,
+ *  `across` — metres from the long axis. */
+export function inTrapezoid(behind: number, across: number): boolean {
+  if (behind <= 0) return true;
+  const T = RINK.trapezoid, u = Math.min(1, behind / RINK.goalLine);
+  return Math.abs(across) <= T.atGoalLine + (T.atBoards - T.atGoalLine) * u;
+}
 
 /** Metres → the 0…100 (along) / 0…100 (across) percentage coordinates used by engine events and replay clips. */
 export const pctX = (m: number) => (m / RINK.length) * 100;

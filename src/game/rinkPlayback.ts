@@ -128,7 +128,9 @@ export function buildReplayClip(e: GameEvent, home: Team, away: Team, players: R
 /** Moves of the played match the 3D figures act out: dekes (side, toe drag, between the legs, spin-o-rama, shot fake), body checks (shoulder, hip, board pin), a stick lift, a kick off the skate, a dive, a fight, the goalie's freeze (glove / cover), the goal celebrations — and the infractions (FoulMove). */
 export type LiveMove = 'side' | 'toe' | 'between' | 'spin' | 'fake' | 'shoulder' | 'hip' | 'pin' | 'lift' | 'reach' | 'push' | FoulMove
   /** a kick of the puck off the skate, a dive to block, a fight, the goalie's freeze (glove / covered), the goal celebrations */
-  | 'kick' | 'dive' | 'fight' | 'glove' | 'cover' | 'cel1' | 'cel2' | 'cel3' | 'cel4' | 'celStick' | 'celKnee' | 'celPump' | 'celStickPump' | 'celKneePump';
+  | 'kick' | 'dive' | 'fight' | 'glove' | 'cover' | 'clutch' | 'lie'
+  /** the goalie's jump out at a loose puck (0…1 the launch), down after it (0…1: lying, getting up), the puck stopped on his stick behind his net */
+  | 'gjump' | 'gdown' | 'gplay' | 'cel1' | 'cel2' | 'cel3' | 'cel4' | 'celStick' | 'celKnee' | 'celPump' | 'celStickPump' | 'celKneePump';
 /**
  * The infraction itself, acted out by the man who commits it: a forearm / elbow up into the head, an elbow, a knee,
  * a slash (the stick raised and chopped down), a high stick, a trip (the stick swept into the skates), a hook (the

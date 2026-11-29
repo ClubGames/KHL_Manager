@@ -40,6 +40,8 @@ type Actor = {
   id: string; side: 0 | 1; goalie: boolean; group: T.Group; figure: PlayerFigure | null; standIn: T.Object3D;
   heading: number; phase: number; lx: number; lz: number; known: boolean;
   save: { x: number; y: number; z: number; tau: number } | null;
+  /** the goalie covering a puck: where it lay (his own space) when he went for it — the glove reaches out there */
+  reach?: T.Vector3 | null;
   /** off the ice: the seat he is on ('b3' bench, 'p1' penalty box) and when his seated pose was last refreshed */
   seat?: string; sitAt?: number;
   /** skating off to the bench / the penalty box (from where he left the ice) and stepping in — or back out onto the ice */
@@ -919,10 +921,22 @@ export function LiveScene3D(props: Props) {
           a.lx = w.x; a.lz = w.z;
           const facePuck = Math.atan2(-(pw.z - w.z), pw.x - w.x);
           if (a.goalie) {
-            // Faces out of his net, turned a little toward the puck.
-            const out = w.x > 0 ? Math.PI : 0, body = out + clamp(angleDiff(out, facePuck), -.6, .6);
-            a.heading = jumped ? body : angleLerp(a.heading, body, Math.max(alpha, .25));
-            a.group.rotation.set(0, a.heading, 0);
+            // Faces out of his net, turned a little toward the puck — out of his crease (behind the net for the puck,
+            // jumping out at it) he faces the puck; laid out on the ice he keeps the way he jumped
+            const out = w.x > 0 ? Math.PI : 0, gx = w.x > 0 ? RINK.length / 2 - RINK.goalLine : -(RINK.length / 2 - RINK.goalLine);
+            const gm = p.move, gt = p.moveT ?? 0, outOfCrease = Math.hypot(w.x - gx, w.z) > 2.6 || Math.abs(w.x) > Math.abs(gx) + .3 || gm === 'gplay';
+            const body = outOfCrease || gm === 'gjump' ? facePuck : out + clamp(angleDiff(out, facePuck), -.6, .6);
+            const laidOut = gm === 'gdown' || (gm === 'gjump' && gt > .3) || gm === 'lie';
+            if (!laidOut) a.heading = jumped ? body : angleLerp(a.heading, body, Math.max(alpha, gm === 'gjump' ? .5 : .25));
+            // the jump out: launched forward onto the ice (the stick and the glove out ahead), down for a moment, back up;
+            // lying on the puck: on his knees, the chest down over it
+            const gUp = gm === 'gdown' ? smooth01((gt - .55) / .45) : 0;
+            const dive = gm === 'gjump' ? smooth01(gt) : gm === 'gdown' ? 1 - gUp : 0;
+            const gPitch = dive * 1.3 + (gm === 'lie' ? .35 * (p.moveT ?? 1) : 0);
+            // (forward over his own lateral axis: the figure faces the group's +x — a turn about x would roll him onto his side)
+            a.group.rotation.set(0, a.heading, -gPitch);
+            // (the 2D man is the middle of the body laid out)
+            if (dive > 0) { a.group.position.x -= Math.cos(a.heading) * .8 * dive; a.group.position.z += Math.sin(a.heading) * .8 * dive; }
             if (!a.figure) continue;
             a.group.updateMatrixWorld(true);
             const lateral = ((w.x - b.x) * -Math.sin(a.heading) + (w.z - b.z) * -Math.cos(a.heading)) / .1 / 2.2;
@@ -939,18 +953,25 @@ export function LiveScene3D(props: Props) {
             const pl = a.figure.root.worldToLocal(local.copy(puckWorld)).clone(), pd = Math.hypot(pl.x, pl.z);
             const carrier = f.carrier ? shown.find(s => s.id === f.carrier) : undefined;
             const attacker = !!carrier && carrier.side !== a.side;
-            const pokeWeight = attacker && pw.y < .2 && pl.z > .4 && pd < 2.8 ? smooth01((2.8 - pd) / 1.0) * .85 : 0;
-            const drop = Math.max(!attacker && pw.y < .3 && pl.z > -.3 && pd < 2.2 ? .6 * smooth01((2.2 - pd) / .8) : 0, save && a.save && a.save.y < .45 ? saveWeight * .8 : 0);
-            // the frozen puck: in his glove at the chest, or covered under him — the puck goes where his glove is
-            // (the save's reach gives way to the hold as he brings the puck in: the glove starts where it stopped the puck)
-            const hold = p.move === 'glove' || p.move === 'cover' ? p.move : null, holdW = p.moveT ?? 1;
-            a.figure.goalie({ drop, lateral: clamp(lateral, -1, 1), save, saveWeight: hold ? saveWeight * (1 - holdW) : saveWeight, poke: pl, pokeWeight: hold ? 0 : pokeWeight, look: clamp(angleDiff(a.heading, facePuck), -1.2, 1.2), hold, holdW });
+            // (the puck stopped on his stick behind his net: the blade on it)
+            const pokeWeight = gm === 'gplay' ? .9 * gt : attacker && pw.y < .2 && pl.z > .4 && pd < 2.8 ? smooth01((2.8 - pd) / 1.0) * .85 : 0;
+            const drop = Math.max(!attacker && !outOfCrease && pw.y < .3 && pl.z > -.3 && pd < 2.2 ? .6 * smooth01((2.2 - pd) / .8) : 0, save && a.save && a.save.y < .45 ? saveWeight * .8 : 0,
+              gm === 'gdown' && gt > .55 ? 1 - smooth01((gt - .82) / .18) : 0);
+            // the frozen puck: in his glove at the chest, covered under him (the glove out to where it lay first), pressed
+            // to his chest, lying on it — the puck goes where his glove is (the save's reach gives way to the hold as he
+            // brings the puck in: the glove starts where it stopped the puck)
+            const hold = gm === 'glove' || gm === 'cover' || gm === 'clutch' || gm === 'lie' ? gm : null, holdW = p.moveT ?? 1;
+            if (hold === 'cover' && !a.reach) a.reach = pl.clone();
+            if (hold !== 'cover') a.reach = null;
+            a.figure.goalie({ drop, lateral: clamp(laidOut ? 0 : lateral, -1, 1), save, saveWeight: hold || dive ? saveWeight * (1 - holdW) * (1 - dive) : saveWeight, poke: pl, pokeWeight: hold || dive ? 0 : pokeWeight, look: clamp(angleDiff(a.heading, facePuck), -1.2, 1.2), hold, holdW, reach: a.reach, dive, pitch: gPitch });
+            // nothing of him under the ice (laid out, down on his knees over the puck)
+            if (gPitch > 0) { a.group.updateMatrixWorld(true); a.group.position.y += a.figure.iceClearance(); }
             if (hold && !f.faceoff) {
               a.group.updateMatrixWorld(true);
               const gw = a.figure.gloveWorld(local);
               // the puck goes into the glove as the glove gets to it (it stays where he stopped it until then — the
               // rink brings it in over the same moment), not into the glove wherever the glove happens to be
-              const k = smooth01(holdW * 1.25);
+              const k = hold === 'cover' && a.reach ? smooth01((holdW - .3) / .25) : smooth01(holdW * 1.25);
               const gx = pw.x + (gw.x - pw.x) * k, gz = pw.z + (gw.z - pw.z) * k;
               if (hold === 'glove') puck.position.set(gx, Math.max(PUCK_H / 2, pw.y + (gw.y - .04 - pw.y) * k), gz);
               else puck.position.set(gx, PUCK_H / 2, gz);
