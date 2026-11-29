@@ -8,6 +8,7 @@ import modelUrl from '../assets/hockey-player.glb?url';
 import { buildHelmet, kitUp } from './playerGear';
 import type { ReleaseKind } from './replayMotion';
 import type { LiveMove, LiveStance } from '../game/rinkPlayback';
+import type { FallKind, FallState } from './fallMotion';
 import { NO_GAIT, type Gait, type SkateStyle } from './skateGait';
 
 /**
@@ -140,6 +141,8 @@ function kitMaterial(kind: 0 | 1 | 2 | 3 | 4, base: string, trim: string, trim2:
 }
 
 const _a = new T.Vector3(), _b = new T.Vector3(), _c = new T.Vector3(), _d = new T.Vector3(), _e = new T.Vector3();
+const _kv1 = new T.Vector3(), _kv2 = new T.Vector3();
+const _up = new T.Vector3();
 const _q = new T.Quaternion(), _wq = new T.Quaternion(), _pq = new T.Quaternion(), _bq = new T.Quaternion();
 const Y = new T.Vector3(0, 1, 0), X = new T.Vector3(1, 0, 0), Z = new T.Vector3(0, 0, 1);
 const _t1 = new T.Quaternion(), _t2 = new T.Quaternion(), _q2 = new T.Quaternion();
@@ -364,9 +367,37 @@ export class PlayerFigure {
   /** World position of the middle of the stick blade (after the pose of this frame). */
   bladeWorld(out: T.Vector3): T.Vector3 { return this.blade.getWorldPosition(out); }
 
+  /** After the figure's group has been moved for this frame (a man down lowered onto the ice once posed): the stick
+   *  lifted back out of the ice if that took its blade or shaft under it — a few cm, the hands' grip unchanged to the
+   *  eye. Returns how far it went up (m). */
+  keepStickOnIce(): number {
+    if (this.kit.goalie || this.kit.official || !this.shaft.visible) return 0;
+    this.root.updateWorldMatrix(true, true);
+    const b = this.blade.getWorldPosition(_kv1).y, L = .5; // (a unit cylinder scaled to the stick's length)
+    const e1 = _kv2.set(0, L, 0).applyMatrix4(this.shaft.matrixWorld).y, e2 = _kv2.set(0, -L, 0).applyMatrix4(this.shaft.matrixWorld).y;
+    const need = Math.max(0, .035 - b, .018 - e1, .018 - e2);
+    if (need < 1e-4) return 0;
+    const upL = _up.set(0, 1, 0).applyQuaternion(this.root.getWorldQuaternion(_pq).invert()).multiplyScalar(need / this.root.getWorldScale(_kv1).y);
+    this.shaft.position.add(upL); this.blade.position.add(upL);
+    if (this.paddle) this.paddle.position.add(upL);
+    this.shaft.updateMatrixWorld(); this.blade.updateMatrixWorld();
+    return need;
+  }
+
   /** Places the stick (heel on/near the ice, shaft towards `top`) and returns the two grip points. */
   private stick(heel: T.Vector3, top: T.Vector3, toeSign = 1, xSign = toeSign) {
+    // the blade never into the ice (a man down: his own frame is tipped over, his own 'down' is not the ice's)
+    const tipped = !this.kit.goalie && !this.kit.official && _up.set(0, 1, 0).applyQuaternion(this.root.getWorldQuaternion(_pq)).y < .97;
+    if (tipped) {
+      const w = this.world(heel);
+      if (w.y < .018) { w.y = .018; heel = this.root.worldToLocal(w); } // (the shaft's own thickness over the ice)
+    }
     const dir = top.clone().sub(heel).normalize(), L = this.stickLength;
+    // (and the top hand's end of it: the stick lies on the ice, it does not go into it)
+    if (tipped) {
+      const tw = this.world(heel.clone().addScaledVector(dir, L * .97));
+      if (tw.y < .05) { tw.y = .05; dir.copy(this.root.worldToLocal(tw).sub(heel).normalize()); }
+    }
     let choke = 0;
     // a skater's stick never stands up straight with the blade on the ice (the knob — and the top hand on it — would
     // go up over his head): a puck in close to his skates, the shaft keeps its lie and the top hand goes out to the side
@@ -387,8 +418,13 @@ export class PlayerFigure {
     this.bend(this.flex, bow.clone().applyQuaternion(this.shaft.quaternion.clone().invert()));
     const flat = vec(dir.x, 0, dir.z); if (flat.lengthSq() < 1e-4) flat.set(0, 0, -1); flat.normalize();
     let toe = vec(-flat.z, 0, flat.x); if (toe.z * toeSign < 0 || (Math.abs(toe.z) < .05 && toe.x * xSign < 0)) toe.negate();
+    // (tipped over: the blade flat on the ice — its toe across the shaft in the ice's plane, the same way round)
+    if (tipped) { const upL = _up.set(0, 1, 0).applyQuaternion(this.root.getWorldQuaternion(_pq).invert()), t2 = dir.clone().cross(upL); if (t2.lengthSq() > 1e-4) { t2.normalize(); toe = t2.dot(toe) < 0 ? t2.negate() : t2; } }
     const half = this.kit.goalie ? .17 : .14;
-    this.blade.position.copy(heel).addScaledVector(toe, half); this.blade.position.y = Math.max(heel.y, 0) + .035;
+    this.blade.position.copy(heel).addScaledVector(toe, half);
+    // (its middle a blade's height up off the ice — the ice's up, in his frame)
+    if (!tipped) this.blade.position.y = Math.max(heel.y, 0) + .035;
+    else this.blade.position.addScaledVector(_up.set(0, 1, 0).applyQuaternion(this.root.getWorldQuaternion(_pq).invert()), .035);
     this.blade.quaternion.setFromUnitVectors(X, toe);
     if (this.paddle) { this.paddle.position.copy(heel).addScaledVector(dir, .36); this.paddle.quaternion.copy(this.shaft.quaternion); }
     return { top: heel.clone().addScaledVector(dir, L * (this.kit.goalie ? .6 : .97 - .26 * choke)), low: heel.clone().addScaledVector(dir, L * (.6 - .14 * choke)).addScaledVector(bow, this.flex * Math.sin(Math.PI * .6)), dir };
@@ -448,6 +484,8 @@ export class PlayerFigure {
    * (hips swung into the man), a board pin (tall, chest and gloves on the man), a shoulder check, a stick lift
    * (the blade comes up under his stick), a stretch (reach: the stick shot out one-handed to a puck beyond the
    * blade, the body lunging after it); opts.stagger 0..1: knocked off balance after a hit — a wobble, arms out;
+   * opts.fall: how he goes down (fallMotion.ts) — face first the hands out ahead to break it and the skates flying up
+   * behind, on his back the arms thrown out and the legs up in front, over the hip the arm underneath out to the ice.
    * opts.down 0..1: on the ice after a fall (the group itself is tipped over by the caller) — knees bent, arms
    * thrown out to break the fall, the stick flung wide, the head up.
    * opts.shake 0..1: the right hand out for a handshake (the stick stays in the other one), shaking with opts.t;
@@ -470,7 +508,7 @@ export class PlayerFigure {
    * tapped on the ice; opts.still 0…1 — the anthem: upright and quiet, the stick planted in front.
    * Everything is solved for a right shot and mirrored for a left one.
    */
-  skate(phase: number, amp: number, shot?: number, cheer = 0, opts: { bank?: number; reach?: T.Vector3 | null; reachWeight?: number; kind?: ReleaseKind; deke?: number; check?: number; poke?: number; move?: LiveMove; moveT?: number; stagger?: number; down?: number; shake?: number; pump?: number; kneel?: number; bump?: number; t?: number; stance?: LiveStance; stanceT?: number; handle?: number; now?: number; walk?: number; slump?: number; noStick?: boolean; trophy?: number; pitch?: number; pitchLift?: number; gait?: Gait; style?: SkateStyle; jolt?: { x: number; z: number; k: number } | null; threat?: T.Vector3 | null; tight?: number; fallReach?: number; idle?: number; look?: number; tap?: number; still?: number; seed?: number } = {}) {
+  skate(phase: number, amp: number, shot?: number, cheer = 0, opts: { bank?: number; reach?: T.Vector3 | null; reachWeight?: number; kind?: ReleaseKind; deke?: number; check?: number; poke?: number; move?: LiveMove; moveT?: number; stagger?: number; down?: number; shake?: number; pump?: number; kneel?: number; bump?: number; t?: number; stance?: LiveStance; stanceT?: number; handle?: number; now?: number; walk?: number; slump?: number; noStick?: boolean; trophy?: number; pitch?: number; pitchLift?: number; gait?: Gait; style?: SkateStyle; jolt?: { x: number; z: number; k: number } | null; threat?: T.Vector3 | null; tight?: number; fallReach?: number; fall?: FallState & { kind: FallKind; side: 1 | -1 }; idle?: number; look?: number; tap?: number; still?: number; seed?: number } = {}) {
     this.reset();
     const slump = smooth(clamp01(opts.slump ?? 0)), trophy = clamp01(opts.trophy ?? 0), noStick = !!opts.noStick || trophy > 0;
     this.props(!noStick);
@@ -509,6 +547,10 @@ export class PlayerFigure {
     // laid out in a dive (the caller pitches the whole figure forward by opts.pitch): flat on the chest, the legs
     // straight out behind, the head up — and the stick swept across the ice out in front to catch the puck
     const lay = dive * down;
+    // a fall (not a dive): which way, how far into it; the rebound off the ice, the limbs coming to rest after it
+    const fo = opts.fall, fkd = fo && lay < .01 ? fo.kind : null;
+    const fF = fkd === 'front' ? down : 0, fB = fkd === 'back' ? down : 0, fS = fkd === 'side' ? down : 0;
+    const fSeed = fo?.seed ?? .5, fImp = fo?.impact ?? 0, fSet = fo?.settle ?? 0, fSide = fo?.side ?? 1;
     fRough = Math.max(fRough, fgt);
     const fArm = Math.max(fHead, fElbow, fHold, fRough);
     // held stances (the played match): blocking — down on one knee, the stick flat across; a one-timer — the stick
@@ -563,7 +605,7 @@ export class PlayerFigure {
       - ot * .4 + hdl * .22 * m - prot * .55 * (1 - pDir) - pDir * tSgn * .75 * tLat + brd * .25 + cBow * .5 - tight * tSgn * .2 * tNear
       // the free arm's shoulder driven into the man (head, elbow, punches), the stick swung across (slash, trip)
       - (fHead * .55 + fElbow * .5 + fRough * (.3 + .25 * Math.sin(now * 9))) + fSlash * .3 + fTrip * .35 - fHook * .2;
-    const lean = lerp(lerp(.2 + .14 * amp, .07, walk) + .1 * load * size, -.05, cheer) + chk * .22 + poke * .28 + btw * .25 + spin * .2 + toe * .1 - pin * .05 + lift * .18 - stag * .35 + rch * .42 - down * .45 * (1 - lay) - lay * .08
+    const lean = lerp(lerp(.2 + .14 * amp, .07, walk) + .1 * load * size, -.05, cheer) + chk * .22 + poke * .28 + btw * .25 + spin * .2 + toe * .1 - pin * .05 + lift * .18 - stag * .35 + rch * .42 - (fkd ? fF * .2 + fS * .3 - fB * .3 * (1 - .8 * fSet) : down * .45) * (1 - lay) - lay * .08
       - blk * .2 * (1 - lay) + vis * .06 + hus * .16 + shove * .22 + Math.abs(hdl) * .08 + prot * .12 + brd * .3 + swp * .2 + cStick * .1 - cSky * .1 - cEar * .05
       + fHead * .12 + fElbow * .06 + fTrip * .3 + fHook * .14 + fCross * .24 + fBoard * .3 - fHold * .04 + fRough * .04 + fSlash * .1 + slump * .26
       // a start: far forward over the toes; a stop: back against it, the skates out ahead; backwards: upright, sitting
@@ -586,7 +628,7 @@ export class PlayerFigure {
     this.turn('Torso', _t1.setFromAxisAngle(Y, (twist * .6 + swing) * m).multiply(_t2.setFromAxisAngle(X, lean * .3)).multiply(_q.setFromAxisAngle(Z, -bank * .35 - Math.sign(jx) * handIce * .3)));
     this.turn('Chest', _t1.setFromAxisAngle(Y, (twist * .4 + swing * .6) * m + lk * .22).multiply(_t2.setFromAxisAngle(X, lean * .25)));
     // the head stays on the play: it turns back against the shoulders (and sells a deke the other way)
-    this.turn('Neck', _t1.setFromAxisAngle(X, -lean * .8 + slump * .72 - lay * .75 - stl * idl * .1).multiply(_t2.setFromAxisAngle(Z, bank * .5)).multiply(_q.setFromAxisAngle(Y, -twist * .55 * m - deke * .4 * m + lk * .6)));
+    this.turn('Neck', _t1.setFromAxisAngle(X, -lean * .8 + slump * .72 - lay * .75 - stl * idl * .1 - fF * .6 + fB * .55).multiply(_t2.setFromAxisAngle(Z, bank * .5 + fS * fSide * .35)).multiply(_q.setFromAxisAngle(Y, -twist * .55 * m - deke * .4 * m + lk * .6)));
     this.root.updateMatrixWorld(true);
     const feet: [T.Vector3, T.Vector3] = [vec(0, 0, 0), vec(0, 0, 0)], yaw: [number, number] = [0, 0];
     const brace = (follow + load) * Math.min(1, size);
@@ -631,6 +673,16 @@ export class PlayerFigure {
       if (fKnee > 0 && i === 1) { feet[i].lerp(vec(-.46, .3, .22), fKnee); yaw[i] = lerp(yaw[i], -.6, fKnee); }
       // laid out: the legs straight, a little apart, the skates trailing (toes down on the ice)
       if (lay > 0) { feet[i].lerp(vec(side * .2, .03, -.12), lay); yaw[i] = lerp(yaw[i], side * .15, lay); }
+      // falling: the legs go with the body, not planted — face first the knees bend and the skates fly up behind him
+      // (one higher), on his back they are thrown up in front and come down (one knee stays up), over the hip scissored
+      // (the top leg forward); a little kick as he hits the ice
+      if (fkd) {
+        const hi = (side > 0) === (fSeed > .5) ? 1 : .55, kickI = .06 * fImp;
+        if (fF > 0) feet[i].lerp(vec(side * (.19 + .06 * hi), .34 + .16 * hi - .12 * fSet + kickI, -.4 - .14 * hi + .06 * fSet), fF);
+        if (fB > 0) feet[i].lerp(vec(side * (.22 + .06 * hi), .3 + (.12 + .2 * hi) * fSet, .66 - (.3 + .22 * hi) * fSet + kickI), fB);
+        if (fS > 0) { const top = side === fSide; feet[i].lerp(vec(side * .14, .22 + (top ? .1 : 0), top ? .38 + kickI : -.18), fS); }
+        yaw[i] = lerp(yaw[i], side * (.25 + .2 * hi), down);
+      }
       // standing about: now and then a skate slid forward and back on the ice, the weight going onto the other one
       if (fid > 0) { const sl = Math.max(0, Math.sin(it * .8 + sd * 4 + i * Math.PI)); feet[i].z += fid * .12 * sl * sl; feet[i].x += fid * .025 * sway * side; }
     });
@@ -765,8 +817,15 @@ export class PlayerFigure {
       carryTop = mixV(carryTop, vec(.02 + target.x * .2, .9 - crouch, .5 + target.z * .2), rch);
     }
     if (down > 0) {
-      // on the ice: arms out to break the fall, the stick flung wide
-      carry = mixV(carry, vec(-1.0, .5, .3), down); carryTop = mixV(carryTop, vec(.38, .95 - crouch, -.05), down);
+      // on the ice: arms out to break the fall, the stick flung wide — face first out ahead of him across the ice
+      // (the top hand on it, down on the ice too), on his back thrown out to the side by his head
+      if (fF > 0) { carry = mixV(carry, vec(-.8, 1.5 - crouch, .5), fF); carryTop = mixV(carryTop, vec(.4, 1.25 - crouch, .56), fF); }
+      else if (fB > 0) { carry = mixV(carry, vec(-1.1, 1.15 - crouch, -.2 + .1 * fImp), fB); carryTop = mixV(carryTop, vec(.4, 1.4 - crouch, -.3), fB); }
+      else if (fS > 0) {
+        // over the hip: the stick along the ice by him, on the side he lies on (right-shot frame: ×m)
+        const sx = -fSide * m;
+        carry = mixV(carry, vec(sx * .5, .55, 1.0), fS); carryTop = mixV(carryTop, vec(sx * .35, 1.25 - crouch, .1), fS);
+      } else { carry = mixV(carry, vec(-1.0, .5, .3), down); carryTop = mixV(carryTop, vec(.38, .95 - crouch, -.05), down); }
     }
     if (fallReach > 0 && opts.reach) {
       // going down, the stick shot out one-handed at the puck (the top arm straight out, the blade flat on it)
@@ -905,6 +964,19 @@ export class PlayerFigure {
     if (handIce > .01) { const sx = Math.sign(jx); freeArm(sx > 0 ? 'L' : 'R', vec(sx * .72, .06, .28 + jz * .2), vec(sx, .3, -.4), handIce); }
     else if (armBar > .01 && !noStick) { const sx = Math.sign(tSide) || 1; freeArm(sx > 0 ? 'L' : 'R', vec(sx * .5, 1.1 - crouch, .1 + .12 * Math.max(0, thr!.z / thrD)), vec(sx, .25, -.6), armBar); }
     else if (fallReach > .01 && !noStick) { const bot = m > 0 ? 'R' : 'L', sx = bot === 'L' ? 1 : -1; freeArm(bot, vec(sx * .55, .75 - crouch, .15), vec(sx, -.3, -.5), fallReach); }
+    else if (fkd && down > .01) {
+      // falling: the hand off the stick goes out to break it — face first out ahead to the ice, on his back flung out
+      // and up, over the hip the arm underneath out to the ice (each a little thrown about as he hits it); a hand
+      // that gets to the ice stays on it (the elbow gives) — it does not prop him up off it
+      const bot = m > 0 ? 'R' : 'L', sx = bot === 'L' ? 1 : -1, j = .07 * fImp;
+      const onIce = (v: T.Vector3) => { const w = this.world(v); if (w.y < .06) { w.y = .06; return this.root.worldToLocal(w); } return v; };
+      if (fF > 0) freeArm(bot, onIce(vec(sx * .36, 1.28 - crouch + j, .58)), vec(sx, -.2, -.6), fF);
+      else if (fB > 0) freeArm(bot, onIce(vec(sx * (.62 + .1 * fSeed), 1.48 - crouch - .12 * fSet, -.2 - j)), vec(sx, .3, .5), fB);
+      else {
+        const under = fSide > 0 ? 'R' : 'L', ux = under === 'L' ? 1 : -1;
+        freeArm(under, onIce(vec(ux * .55, 1.05 - crouch + j, .32)), vec(ux, -.4, -.4), fS);
+      }
+    }
   }
 
   /**
@@ -1015,13 +1087,18 @@ export class PlayerFigure {
    * head, the chest, the hips, the knees and the skates with the gear around them (a fall, a dive, a goalie laid out
    * on the ice). 0 when he is clear of it.
    */
-  iceClearance(): number {
-    const clear: [string, number][] = [['Head', .12], ['Neck', .1], ['Chest', this.kit.goalie ? .2 : .14], ['Torso', .13], ['Abdomen', .12], ['Hips', .12],
-      ['LowerLegL', this.kit.goalie ? .13 : .07], ['LowerLegR', this.kit.goalie ? .13 : .07], ['FootL', .05], ['FootR', .05], ['ShoulderL', .1], ['ShoulderR', .1]];
-    let up = 0;
+  iceClearance(): number { return Math.max(0, -this.iceGap()); }
+  /** How far the lowest part of him is above the ice (m; negative: into it) — the joints, each with how thick he is
+   *  there (a skater down on the ice also rests on his hands, his elbows, his knees). */
+  iceGap(): number {
+    const g = this.kit.goalie;
+    const clear: [string, number][] = [['Head', .12], ['Neck', .1], ['Chest', g ? .2 : .14], ['Torso', .13], ['Abdomen', .12], ['Hips', .12],
+      ['LowerLegL', g ? .13 : .07], ['LowerLegR', g ? .13 : .07], ['FootL', .05], ['FootR', .05], ['ShoulderL', .1], ['ShoulderR', .1],
+      ...(g ? [] : [['HandL', .05], ['HandR', .05], ['LowerArmL', .06], ['LowerArmR', .06], ['UpperArmL', .08], ['UpperArmR', .08], ['UpperLegL', .1], ['UpperLegR', .1]] as [string, number][])];
+    let gap = 99;
     const w = new T.Vector3();
-    for (const [n, c] of clear) { const b = this.bones[n]; if (b) up = Math.max(up, c - b.getWorldPosition(w).y); }
-    return up;
+    for (const [n, c] of clear) { const b = this.bones[n]; if (b) gap = Math.min(gap, b.getWorldPosition(w).y - c); }
+    return gap;
   }
 
   /** Where the goalie's catching glove is in the world (the frozen puck goes there). */
