@@ -1984,6 +1984,22 @@ export class PlayRink {
     this.ctl = best.id;
   }
   /**
+   * The man a switch goes to: the mouse — the teammate nearest the cursor; the stick pushed — the teammate it points
+   * at (within ±60° of it, the angle first, then the distance); otherwise the one nearest the puck. The stick used to
+   * count for little against the distance to the puck, so pointing at a man rarely picked him.
+   */
+  private switchPick(me: Sk, list: Sk[], pad: PadState): Sk {
+    const p = this.puck;
+    if (pad.aimAt) { const at = pad.aimAt; return list.reduce((b, a) => (dist(a, at) < dist(b, at) ? a : b)); }
+    const mx = this.opts.flip ? -pad.mx : pad.mx, my = pad.my, m = Math.hypot(mx, my);
+    if (m > 0.45) {
+      const ux = mx / m, uy = my / m;
+      const cone = list.map(a => { const dx = a.x - me.x, dy = a.y - me.y, d = Math.hypot(dx, dy) || 1; return { a, d, ang: Math.acos(clamp((dx * ux + dy * uy) / d, -1, 1)) }; }).filter(c => c.ang < 1.05);
+      if (cone.length) return cone.reduce((b, c) => (c.ang * 6 + c.d * 0.12 < b.ang * 6 + b.d * 0.12 ? c : b)).a;
+    }
+    return list.reduce((b, a) => (dist(a, p) < dist(b, p) ? a : b));
+  }
+  /**
    * On defence against an attack (the other team carries the puck in our half, or up the ice toward us): the
    * skater best placed to stop it — goal side of the carrier, on the line from him to our net, a few metres
    * in front of him. Null when the other team is not attacking.
@@ -2017,7 +2033,10 @@ export class PlayRink {
     if (press.shoot && hasPuck) this.z.shotBuf = this.tau; else if (!hasPuck) this.z.shotBuf = -1;
     const teamHas = !hasPuck && (p.carrier?.side === s || (p.passTo?.side === s && p.passBy?.side === s));
     // auto switch on defence: the man nearest the puck when the controlled one is well out of the play
-    if (this.opts.autoSwitch !== false && !hasPuck && !teamHas && this.tau >= this.autoAt && (!me.act || me.stun > 0)) {
+    // (not on the step he presses the switch himself: it used to move control first, and his press then switched away
+    // from the man he wanted)
+    const swapNow = press.swap || (press.pass && !hasPuck && !teamHas);
+    if (this.opts.autoSwitch !== false && !swapNow && !hasPuck && !teamHas && this.tau >= this.autoAt && (!me.act || me.stun > 0)) {
       this.autoAt = this.tau + 0.35;
       const lazy = Math.hypot(pad.mx, pad.my) < 0.3;
       const guard = this.defender(s);
@@ -2031,15 +2050,13 @@ export class PlayRink {
       }
     }
     // switch player: the swap button always, the pass button on defence
-    if (press.swap || (press.pass && !hasPuck && !teamHas)) {
-      const list = this.skaters(s, false).filter(a => a !== me);
+    if (swapNow) {
+      const list = this.skaters(s, false).filter(a => a !== me && a.on === 'ice' && !a.leaving);
       if (list.length) {
-        let mx = this.opts.flip ? -pad.mx : pad.mx, my = pad.my;
-        if (pad.aimAt) { const d = Math.hypot(pad.aimAt.x - me.x, pad.aimAt.y - me.y) || 1; mx = (pad.aimAt.x - me.x) / d; my = (pad.aimAt.y - me.y) / d; }
-        const m = Math.hypot(mx, my);
-        const score = (a: Sk) => dist(a, p) - (m > 0.4 ? ((a.x - me!.x) * mx + (a.y - me!.y) * my) / m * 0.35 : 0);
-        me = list.reduce((b, a) => (score(a) < score(b) ? a : b));
+        me = this.switchPick(me, list, pad);
         this.ctl = me.id;
+        // the auto switch leaves the man he picked alone for a moment (it used to take control off him at once)
+        this.autoAt = this.tau + 1.6;
       }
       return;
     }
