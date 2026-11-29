@@ -346,17 +346,19 @@ test('skating backwards: back first (not side-on); the manager\'s defender backs
   assert.ok(ang(me.fa, rev) < 0.45, 'his back the way he goes');
 });
 
-test('difficulty changes only the opponents: a star AI beats a rookie AI more often', () => {
-  let rookieGoals = 0, starGoals = 0;
+test('difficulty changes only the opponents: a star AI attacks far more than a rookie AI', () => {
+  // (goals in four periods are a few each, too few to rank two levels; shots on goal are dozens: the danger itself)
+  let rookieGoals = 0, starGoals = 0, rookieShots = 0, starShots = 0;
   for (let g = 0; g < 4; g++) {
     for (const d of ['rookie', 'star'] as const) {
       const k = make(70 + g, { userSide: 0, difficulty: d });
       run(k, () => NO_PAD, undefined, 1300);
-      if (d === 'rookie') rookieGoals += k.score[1]; else starGoals += k.score[1];
+      if (d === 'rookie') { rookieGoals += k.score[1]; rookieShots += k.shots[1]; } else { starGoals += k.score[1]; starShots += k.shots[1]; }
     }
   }
-  console.log(`   opponents' goals against an idle manager: rookie ${rookieGoals}, star ${starGoals}`);
-  assert.ok(starGoals >= rookieGoals, 'the star AI is at least as dangerous');
+  console.log(`   opponents against an idle manager: rookie ${rookieShots} shots / ${rookieGoals} goals, star ${starShots} / ${starGoals}`);
+  assert.ok(starShots > rookieShots * 1.2, 'the star AI is clearly more dangerous');
+  assert.ok(starGoals + starShots / 10 >= rookieGoals + rookieShots / 10, 'and scores about as much at least');
 });
 
 test('presentation: frames, flip mirroring, the clock, goal clips and the 3D stick mapping', () => {

@@ -467,6 +467,8 @@ export class PlayRink {
   readonly opts: PlayRinkOptions;
   readonly rules: PlayRules;
   readonly difficulty: Difficulty;
+  /** how much readier the AI is to shoot in a short period (its 20 minutes in fewer real ones: about the shots of a real period in it) */
+  private readonly pace: number;
   readonly len: number;
   readonly rate: number;
   tau = 0;
@@ -615,6 +617,7 @@ export class PlayRink {
     this.difficulty = opts.difficulty ?? 'pro';
     this.len = opts.kind === 'ot3' ? 300 : 1200;
     this.rate = 1200 / (60 * clamp(opts.periodMinutes ?? 5, 1, 20));
+    this.pace = clamp(1 + 0.45 * Math.log2(20 / clamp(opts.periodMinutes ?? 5, 1, 20)), 1, 2.2);
     this.score = [opts.score?.[0] ?? 0, opts.score?.[1] ?? 0];
     this.rand = rng(opts.seed ?? Math.floor(Math.random() * 2 ** 31));
     this.goalieIds = opts.goalies ?? [opts.lineups[0].starterG, opts.lineups[1].starterG];
@@ -2352,7 +2355,8 @@ export class PlayRink {
     // the manager's opponents play to the difficulty; his own teammates always play «pro»
     // two humans: everybody plays «pro»
     if (this.seats().length !== 1 || this.human(a.side)) return 1;
-    return this.difficulty === 'rookie' ? 0.72 : this.difficulty === 'star' ? 1.18 : 1;
+    // («pro» is a real opponent, a touch sharper than the AI against itself: reads, sticks and checks a little sooner)
+    return this.difficulty === 'rookie' ? 0.75 : this.difficulty === 'star' ? 1.3 : 1.1;
   }
   private think() {
     const p = this.puck;
@@ -2753,7 +2757,9 @@ export class PlayRink {
     // close to his own net the defender has to win it: more sticks and bodies on the carrier
     const cl = loc(a.side, c), danger = cl.x < BLUE && Math.hypot(cl.x - GOAL, cl.y - MID) < 13 ? 1.8 : 1;
     if (d < 2.1 && (sp > 2.0 || boards) && this.rand() < (boards ? 0.05 : 0.03) * danger * Math.pow(a.check / 70, 2) * k) { this.startCheck(a, c); return; }
-    if (d < 1.7 && this.rand() < (0.06 + a.check / 1500) * danger * k) {
+    // he reads a shot loading up in front of him: the stick goes at it (a lift or a poke) before it is let go
+    const loading = c.act?.k === 'windup' && c.act.what === 'shot' ? 2.4 : 1;
+    if (d < (loading > 1 ? 2.0 : 1.7) && this.rand() < (0.06 + a.check / 1500) * danger * loading * k) {
       // he reads the play: with the carrier's skates in the way of the puck a good defender keeps his stick home
       // (the weaker and the more desperate ones go for it anyway — and trip him)
       const lift = this.liftFrom(a, c), line = this.pokeLine(a, lift, false);
@@ -2774,6 +2780,9 @@ export class PlayRink {
       if (held > (what === 'pass' ? 0.12 : a.act.t0 < 0 ? 0 : this.aiWind(a)) || pressure < 1.0) { a.act = null; if (what === 'shot') this.shoot(a, clamp(held / 0.8, 0.2, 1), held, null); else this.passFrom(a, null, false); }
       return;
     }
+    // a man coming at him hard from in front (a check on its way): he sees it and moves the puck before it lands
+    const charge = opps.find(o => { const d = dist(o, a); if (d > 5.5 || d < 0.4 || o.stun > 0) return false; const cl = (o.vx * (a.x - o.x) + o.vy * (a.y - o.y)) / d; return cl > 3 && Math.cos(angDiff(a.fa, Math.atan2(o.y - a.y, o.x - a.x))) > -0.2; });
+    if (decide && charge && this.tau < a.decideAt && this.tau - a.lastPuck > 0.2 && this.rand() < 0.7 * this.diffOf(a)) a.decideAt = this.tau;
     if (decide && this.tau >= a.decideAt) {
       const k = this.diffOf(a);
       a.decideAt = this.tau + (pressure < 2 ? 0.2 : 0.32) / Math.min(1.2, k) + this.rand() * 0.15;
@@ -2785,11 +2794,15 @@ export class PlayRink {
       const prime = me.x > OPP_BLUE + 0.5 && me.x < OPP_GOAL - 0.4 && lane && (shotZone(me) === 'crease' || shotZone(me) === 'slot');
       if (me.x > OPP_BLUE + 0.5 && me.x < OPP_GOAL - 0.4) {
         const z = shotZone(me);
-        const base = { crease: 0.4, slot: 0.13, circles: 0.022, point: 0.015, perimeter: 0.004 }[z];
+        const base = { crease: 0.4, slot: 0.13, circles: 0.022, point: 0.022, perimeter: 0.004 }[z];
         const traffic = this.skaters(s).some(m => m !== a && dist(loc(s, m), net) < 3);
         // the longer the team has had it in the zone, the readier to put it on net
-        const urge = 1 + clamp(this.tau - a.lastPuck - 1.5, 0, 2) * 0.15;
+        const urge = (1 + clamp(this.tau - a.lastPuck - 1.5, 0, 2) * 0.15) * this.pace;
         let ps = base * (lane ? 1 : 0.3) * (a.shoot / 72) * (z === 'point' && traffic ? 1.6 : 1) * urge;
+        // catch and shoot: the pass has just reached him in the circles with a lane — he lets it go at once
+        // (most shots in the zone come straight off a pass, before the defence can close)
+        const caught = this.tau - a.lastPuck < 0.45 && this.touches.length > 1 && this.touches[this.touches.length - 2]?.side === s;
+        if (caught && lane && (z === 'circles' || z === 'slot')) ps = Math.max(ps, (z === 'slot' ? 0.3 : 0.1) * clamp(a.shoot / 72, 0.7, 1.25) * this.pace * this.pace);
         if (this.opts.kind !== 'reg' && this.zoneIn[s]) ps *= 1.2;
         // a real chance — in the slot or at the crease with a lane to the net: he puts it on net (quickly, not after a
         // look around for a pass); a man right on him rushes it a little less often
@@ -2813,7 +2826,7 @@ export class PlayRink {
         const fwd = loc(s, best.m).x - me.x;
         // with a real chance of his own only a clearly better one (a tap-in at the far post) is worth the pass
         const better = best.v > myVal + (prime ? 0.3 : 0.12 + chain * 0.06) && held > 0.35 && this.rand() < 0.6;
-        const bailout = pressure < (prime ? 1.0 : 1.7) && held > 0.25 && (fwd > -4 || pressure < 1.0) && best.v > myVal - 0.15 && this.rand() < 0.5;
+        const bailout = (pressure < (prime ? 1.0 : 1.7) || (!!charge && !prime)) && held > 0.25 && (fwd > -4 || pressure < 1.0) && best.v > myVal - 0.15 && this.rand() < 0.5;
         // breakout: in our own end the first look is the outlet pass, not a blind clear
         const outlet = me.x < BLUE && pressure < 3 && best.v > myVal - 0.2 && this.rand() < 0.7;
         if (better || bailout || outlet) { this.passTo(a, best.m, false); return; }
@@ -3150,7 +3163,7 @@ export class PlayRink {
         const rebound = kind === 'rebound' ? 1.5 : 1;
         const dekeF = this.tau - a.dekeBeat < 0.7 && d < a.dekeR ? a.dekeF : 1;
         const tip = kind === 'tip' ? 1.5 : 1;
-        const diff = !this.seats().length ? 1 : this.human(s) ? (this.difficulty === 'rookie' ? 1.5 : this.difficulty === 'star' ? 0.85 : 1.1) : (this.difficulty === 'rookie' ? 0.7 : this.difficulty === 'star' ? 1.15 : 0.95);
+        const diff = !this.seats().length ? 1 : this.human(s) ? (this.difficulty === 'rookie' ? 1.4 : this.difficulty === 'star' ? 0.8 : 1) : (this.difficulty === 'rookie' ? 0.75 : this.difficulty === 'star' ? 1.15 : 1);
         // alone on the goalie (a penalty shot, a shootout attempt): a move of the shooter's choosing at his own pace —
         // about three in ten go in (the KHL's and the NHL's shootouts)
         const solo = this.ps?.live && this.ps.shooter === a ? PS_CAL : 1;
