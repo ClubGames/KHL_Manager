@@ -29,7 +29,8 @@ export type Cue =
   | { k: 'ooh' } | { k: 'boo' } | { k: 'applause'; k2: number }
   /** the home fans whistling: on — their team is short-handed and the opponent attacks; off — the attack is over */
   | { k: 'fansWhistle'; on: boolean }
-  | { k: 'organ'; riff: 'stoppage' | 'goal' };
+  /** pick 0…1: which stoppage riff (the same on both screens of an online match) */
+  | { k: 'organ'; riff: 'stoppage' | 'goal'; pick?: number };
 
 export interface SoundSink {
   cue(c: Cue): void;
@@ -45,6 +46,10 @@ export interface SoundSource {
   readonly plays: readonly RinkPlay[];
   frameAt(tau: number): LiveFrame;
   clockAt?(tau: number): number;
+  /** the same number on every screen showing this match (an online match: host and guest) — the sound's random
+   *  choices (the organ, how a save or a check sounds) are drawn from it and the moment of the play, so both players
+   *  hear the same; none: a seed of its own */
+  readonly soundSeed?: number;
 }
 
 const L = RINK.length, W = RINK.width;
@@ -85,11 +90,20 @@ export class MatchSound {
   /** the fans' whistling: on or not, and since when the reason for the change has held */
   private whistling = false;
   private whistleFlip: number | null = null;
-  private rand: () => number;
+  /** the stoppage's key for the draws: the clock it stopped at (it stands still through the stoppage) */
+  private stopKey = 0;
 
+  private seed: number;
   constructor(private sink: SoundSink, seed = 1) {
-    let s = seed >>> 0 || 1;
-    this.rand = () => { s ^= s << 13; s ^= s >>> 17; s ^= s << 5; return (s >>> 0) / 4294967296; };
+    this.seed = seed >>> 0 || 1;
+  }
+
+  /** A draw 0…1 fixed by the match and the moment (a play's time, the clock at a stoppage) — not by how many draws
+   *  came before it, which depends on how often a screen updates: both screens of an online match draw the same. */
+  private roll(key: number, salt: number): number {
+    let h = Math.imul(this.seed ^ Math.imul(salt, 0x9e3779b9), 0x85ebca6b) ^ Math.round(key * 100);
+    h = Math.imul(h ^ (h >>> 16), 0x85ebca6b); h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35); h ^= h >>> 16;
+    return (h >>> 0) / 4294967296;
   }
 
   /** Forget the past (a jump in time: a replay, a new period): no sounds for what was skipped. */
@@ -146,11 +160,11 @@ export class MatchSound {
       switch (p.kind) {
         case 'hit': {
           const wall = toBoards(mx(at.x), my(at.y)) < 2.2;
-          this.sink.cue({ k: 'check', power: .55 + this.rand() * .45, wall, pan: pan(at.x) });
+          this.sink.cue({ k: 'check', power: .55 + this.roll(p.tau, 1) * .45, wall, pan: pan(at.x) });
           this.shotBuzz = Math.max(this.shotBuzz, wall ? .45 : .3);
           break;
         }
-        case 'save': this.sink.cue({ k: 'save', pad: this.rand() < .55, pan: pan(f.puck.x) }); break;
+        case 'save': this.sink.cue({ k: 'save', pad: this.roll(p.tau, 2) < .55, pan: pan(f.puck.x) }); break;
         case 'block': this.sink.cue({ k: 'block', pan: pan(f.puck.x) }); break;
         case 'goal': {
           const home = p.side === 0;
@@ -193,6 +207,7 @@ export class MatchSound {
     const stopped = !!f.stopped, wasStopped = !!prev?.stopped;
     if (stopped && !wasStopped) {
       this.stopSince = tau;
+      this.stopKey = src.clockAt ? clock : tau;
       this.organDone = false;
       // a goal has the horn, the end of a period the siren
       if (tau - this.recentGoal > 1.5 && tau - this.recentSiren > 1.5 && tau - this.recentWhistle > 1) {
@@ -210,7 +225,7 @@ export class MatchSound {
       if (this.organAfterGoal && into > 4) { this.organDone = true; this.organAfterGoal = false; this.lastOrgan = tau; this.sink.cue({ k: 'organ', riff: 'goal' }); }
       else if (into > 1.4) {
         this.organDone = true;
-        if (tau - this.lastOrgan > 80 && tau - this.recentGoal > 20 && this.rand() < .3) { this.lastOrgan = tau; this.sink.cue({ k: 'organ', riff: 'stoppage' }); }
+        if (tau - this.lastOrgan > 80 && tau - this.recentGoal > 20 && this.roll(this.stopKey, 3) < .3) { this.lastOrgan = tau; this.sink.cue({ k: 'organ', riff: 'stoppage', pick: this.roll(this.stopKey, 4) }); }
       }
     }
     // ——— the puck ———

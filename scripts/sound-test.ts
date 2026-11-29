@@ -148,6 +148,36 @@ test('the home crowd: boos at a home penalty, whistling only while the home team
   assert.ok(on - off <= 1, 'every whistling also stops');
 });
 
+test('online: both screens hear the same — the organ, a save on the pad or the glove, how hard a check sounds — at their own frame rates, after a hiccup too', () => {
+  const opts = { home: H, away: A, players: r.players, lineups: [H.lineup, A.lineup] as [typeof H.lineup, typeof A.lineup], userSide: null, kind: 'reg' as const, periodMinutes: 5, period: 2, score: [1, 0] as [number, number] };
+  // the guest's copy is built from the same options (the host's simulation seed is its own): the same sound seed
+  const host = new PlayRink(opts), copy = PlayRink.mirrorOf(opts), other = new PlayRink({ ...opts, period: 3 });
+  assert.equal(copy.soundSeed, host.soundSeed, 'host and guest: one seed');
+  assert.notEqual(other.soundSeed, host.soundSeed, 'another period: another seed');
+  const k = new PlayRink({ ...opts, seed: 21 });
+  const ra = new Recorder(), rb = new Recorder(), a = new MatchSound(ra, k.soundSeed), b = new MatchSound(rb, k.soundSeed);
+  let hiccup = -1;
+  for (let i = 0; i < 60 * 60 * 12 && !k.ended; i++) {
+    k.advance(1 / 60, NO_PAD);
+    const ta = Math.max(0, k.tau - 1 / 60); ra.tau = ta; a.update(k, ta, true);
+    // the guest: 23 frames a second, 0.12 s behind — and once the picture jumps 8 s (the sounds of those are lost)
+    // (it starts as the host's screen sounds a save or a check the guest, behind, has not come to yet)
+    const last = ra.cues[ra.cues.length - 1];
+    if (hiccup < 0 && ta > 40 && last && last.tau === ta && (last.k === 'save' || last.k === 'check')) hiccup = ta - 0.1;
+    if (hiccup > 0 && k.tau < hiccup + 8) continue;
+    if (i % 3 === 0 || i % 7 === 0) { const tb = Math.max(0, k.tau - 0.12); rb.tau = tb; b.update(k, tb, true); }
+  }
+  assert.ok(k.ended && hiccup > 0, 'the period is played, the guest had his hiccup');
+  const after = (rec: Recorder, kk: Cue['k']) => rec.cues.filter(c => c.k === kk && c.tau > hiccup + 8.5).map(c => JSON.stringify({ ...c, tau: undefined, pan: undefined }));
+  const organs = after(ra, 'organ'), saves = after(ra, 'save'), checks = after(ra, 'check');
+  console.log(`   after the hiccup: organ ${organs.length}, saves ${saves.length} (pad ${saves.filter(x => x.includes('true')).length}), checks ${checks.length}`);
+  assert.ok(saves.length + checks.length >= 6, 'enough to compare');
+  assert.ok(ra.cues.some(c => (c.k === 'save' || c.k === 'check') && c.tau > hiccup && c.tau < hiccup + 8) && !rb.cues.some(c => (c.k === 'save' || c.k === 'check') && c.tau > hiccup && c.tau < hiccup + 8), 'the guest missed a save or a check in the hiccup');
+  assert.deepEqual(after(rb, 'save'), saves, 'the same saves');
+  assert.deepEqual(after(rb, 'check'), checks, 'the same checks');
+  assert.deepEqual(after(rb, 'organ'), organs, 'the same organ');
+});
+
 test('the rink geometry the driver relies on', () => {
   assert.equal(RINK.length, 60); assert.equal(RINK.width, 30); assert.equal(RINK.goalLine, 4);
 });
