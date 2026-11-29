@@ -835,6 +835,17 @@ export class PlayRink {
     };
   }
   /** Game clock at presentation time (the match screen shows it). */
+  /** The sound's seed (see SoundSource): the same on the host's rink and the guest's copy — both are built from the
+   *  same options (the clubs, the period, the score), the simulation's seed is the host's alone. */
+  get soundSeed(): number {
+    const o = this.opts;
+    if (o.seed !== undefined) return o.seed >>> 0;
+    const key = `${o.home.id}|${o.away.id}|${o.kind ?? 'reg'}|${o.period ?? 1}|${(o.score ?? [0, 0]).join(':')}`;
+    let h = 0x811c9dc5;
+    for (let i = 0; i < key.length; i++) { h ^= key.charCodeAt(i); h = Math.imul(h, 0x01000193); }
+    return h >>> 0;
+  }
+
   clockAt(tau: number): number {
     const f = this.frames;
     if (!f.length) return this.clock;

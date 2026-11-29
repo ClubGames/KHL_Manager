@@ -41,7 +41,9 @@ export function OnlineMatch({ session, packs, onLobby, onLeave }: { session: Onl
   const [view, setView] = useState<MatchView>(() => ({ phase: 'loading', period: 1, status: 'playing', score: [0, 0], shots: [0, 0], hits: [0, 0], periodScores: [], goals: [], events: [], soEvents: [], ready: [false, false], paused: null, beyond: '' }));
   // the arena is the home side's: its fans cheer or boo the result on both devices
   useSilenceMenuMusic();
-  useCrowdVerdict(view.phase === 'final', view.score[0] > view.score[1]);
+  // (the moment the match is over on the host — after a shootout its board waits for both players, the crowd does not;
+  // the same boos on both screens)
+  useCrowdVerdict(view.status === 'done' && (view.phase === 'final' || view.phase === 'shootout'), view.score[0] > view.score[1], ((view.score[0] * 31 + view.score[1] * 17 + view.shots[0] + view.shots[1]) % 97) / 97);
   const [rink, setRink] = useState<PlayRink | null>(null);
   const [hud, setHud] = useState<Hud | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);

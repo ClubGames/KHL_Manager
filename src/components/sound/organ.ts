@@ -61,7 +61,7 @@ export function playRiff(name: keyof typeof RIFFS): { claps: number[]; length: n
 }
 
 /** A riff for a stoppage (not the goal one). */
-export function stoppageRiff(): keyof typeof RIFFS {
+export function stoppageRiff(pick = Math.random()): keyof typeof RIFFS {
   const names = ['climb', 'call', 'stomp', 'fanfare'] as const;
-  return names[Math.floor(Math.random() * names.length)];
+  return names[Math.min(names.length - 1, Math.floor(pick * names.length))];
 }

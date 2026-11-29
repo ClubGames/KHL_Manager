@@ -191,7 +191,7 @@ export function PlayMatchCore({ sim, H, A, P, userIdx, onDone, standalone, outro
   const settings = useSettings();
   const [phase, setPhase] = useState<Phase>('intro');
   useSilenceMenuMusic();
-  useCrowdVerdict(phase === 'final' || phase === 'outro' || (!!shootoutOnly && phase === 'shootout'), sim.score[userIdx] > sim.score[1 - userIdx]);
+  useCrowdVerdict(phase === 'final' || phase === 'outro' || (!!shootoutOnly && phase === 'shootout'), sim.score[0] > sim.score[1]);
   const [paused, setPaused] = useState(false);
   const [help, setHelp] = useState(false);
   /** the settings open over the pause menu / the intermission (without the ones the match runs with) */

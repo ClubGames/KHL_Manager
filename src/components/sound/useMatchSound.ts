@@ -45,7 +45,7 @@ class WebSink implements SoundSink {
         }
         break;
       case 'organ': {
-        const r = playRiff(c.riff === 'goal' ? 'goal' : stoppageRiff());
+        const r = playRiff(c.riff === 'goal' ? 'goal' : stoppageRiff(c.pick));
         if (r?.claps.length) this.crowdNoise.clap(r.claps);
         break;
       }
@@ -107,7 +107,7 @@ export function useMatchSound(ai: SoundSource | null, ticker: { tau?: number }, 
     installSoundUnlock();
     const me = Symbol('match-sound');
     const sink = new WebSink();
-    const driver = new MatchSound(sink, (Math.random() * 2 ** 31) | 0);
+    const driver = new MatchSound(sink, ai.soundSeed ?? ((Math.random() * 2 ** 31) | 0));
     void loadClips();
     let raf = 0;
     const tick = () => {
@@ -124,12 +124,12 @@ export function useMatchSound(ai: SoundSource | null, ticker: { tau?: number }, 
  * The home crowd's verdict when the match is over (joy for a win, boos for a loss): call from the match screen as the
  * match ends — `done` turns true. Not for a match that was already over when the screen opened.
  */
-export function useCrowdVerdict(done: boolean, homeWon: boolean) {
+export function useCrowdVerdict(done: boolean, homeWon: boolean, pick?: number) {
   const was = useRef(done);
   useEffect(() => {
-    if (done && !was.current) crowdVerdict(homeWon);
+    if (done && !was.current) crowdVerdict(homeWon, pick);
     was.current = done;
-  }, [done, homeWon]);
+  }, [done, homeWon, pick]);
   // the match screen closes (back to the menus): the verdict, the horn, the boos — everything stops
   useEffect(() => () => { stopClips(); stopOrgan(); }, []);
 }

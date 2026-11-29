@@ -95,8 +95,9 @@ export function fadeClip(h: ClipHandle | null, seconds = .8) {
  * The home crowd's verdict on the match (call once when it is over): a win — the stands erupt; a loss — they boo.
  * It comes a moment after the final siren.
  */
-export function crowdVerdict(homeWon: boolean) {
+export function crowdVerdict(homeWon: boolean, pick = Math.random()) {
   if (homeWon) { playClip('joy', { bus: 'crowd', gain: 1.05, delay: 1.2, attack: .25 }); return; }
   const b = clip('boo');
-  playClip('boo', { bus: 'crowd', gain: .85, delay: 1.2, attack: .5, offset: b ? Math.random() * Math.max(0, b.duration - 11) : 0, length: 9, fade: 2.5 });
+  // (pick: where in the recording the boos start — online the same on both screens)
+  playClip('boo', { bus: 'crowd', gain: .85, delay: 1.2, attack: .5, offset: b ? pick * Math.max(0, b.duration - 11) : 0, length: 9, fade: 2.5 });
 }
