@@ -286,6 +286,20 @@ export function buildHelmet(kit: GearKit, own: { geometries: T.BufferGeometry[];
   return group;
 }
 
+/**
+ * Short hair over the skull (head-bone space): the base body's hair was taken off for the helmet; with the helmet
+ * off (a fight) this shows instead — a cap over the top and the back of the head, down to the ears and the nape.
+ */
+export function buildHair(color: string, own: { geometries: T.BufferGeometry[]; materials: T.Material[] }): T.Group {
+  const group = new T.Group();
+  const m = new T.MeshStandardMaterial({ color, roughness: .9 }); own.materials.push(m);
+  // the top: a cap to the hairline in front, fuller and lower at the back
+  const cap = new T.SphereGeometry(1, 20, 12, 0, Math.PI * 2, 0, Math.PI * .56); own.geometries.push(cap);
+  const top = new T.Mesh(cap, m); top.scale.set(SKULL.ax - .024, SKULL.ay - .03, SKULL.az - .03); top.position.set(0, SKULL.y - .006, SKULL.z - .004);
+  top.rotation.x = -.22; top.castShadow = true; group.add(top);
+  return group;
+}
+
 function helmetMeshes(goalie: boolean): T.Group {
   const group = new T.Group();
   const geo = <G extends T.BufferGeometry>(g: G) => g;

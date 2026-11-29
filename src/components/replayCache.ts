@@ -171,6 +171,13 @@ function crestFor(team: Team): T.MeshBasicMaterial {
 const contrast = (a: string, b: string) => Math.abs(hexLuminance(a) - hexLuminance(b)) > 70;
 
 /** Club kit for the rigged models: home in club colours, visitors in white with club trim (as on the 2D rink). */
+/** A skater's hair (seen with his helmet off): dark mostly, some fair or red — his own, from his id. */
+export function hairOf(id: string): string {
+  let h = 2166136261;
+  for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 16777619);
+  const HAIR = ['#1b1410', '#2b1d12', '#3a2718', '#4a3220', '#2b1d12', '#5b3d22', '#7a5530', '#a07a48', '#c9a36a', '#6e3b1f'];
+  return HAIR[(h >>> 0) % HAIR.length];
+}
 export function kitFor(team: Team, side: 0 | 1, goalie: boolean, player?: Player, crest?: T.Material): Kit {
   const primary = team.primaryColor, secondary = team.secondaryColor, accent = getOfficialClubPalette(team)?.accentColor ?? '#141414';
   const dark = hexLuminance(primary) < 90 ? primary : hexLuminance(accent) < 90 ? accent : hexLuminance(secondary) < 90 ? secondary : '#161c26';
@@ -180,12 +187,12 @@ export function kitFor(team: Team, side: 0 | 1, goalie: boolean, player?: Player
     const trim2 = contrast(accent, primary) && accent.toLowerCase() !== secondary.toLowerCase() ? accent : contrast(primary, '#ffffff') ? '#ffffff' : '#141414';
     const fill = hexLuminance(primary) > 170 ? dark : '#ffffff';
     return { jersey: primary, trim: secondary, trim2, pants: dark, socks: primary, sockTrim: secondary, helmet: primary,
-      glove: dark === primary ? secondary : primary, number, name, numberFill: fill, numberStroke: contrast(secondary, fill) ? secondary : dark, goalie, pads: '#f4f6f8', crest, hand: player?.hand };
+      glove: dark === primary ? secondary : primary, number, name, numberFill: fill, numberStroke: contrast(secondary, fill) ? secondary : dark, goalie, pads: '#f4f6f8', crest, hand: player?.hand, hair: player ? hairOf(player.id) : undefined };
   }
   const ink = hexLuminance(primary) < 200 ? primary : dark;
   const trim2 = hexLuminance(secondary) < 200 && secondary.toLowerCase() !== ink.toLowerCase() ? secondary : accent;
   return { jersey: '#f4f7fa', trim: ink, trim2, pants: dark, socks: '#f4f7fa', sockTrim: ink, helmet: '#f4f7fa', glove: ink,
-    number, name, numberFill: ink, numberStroke: '#ffffff', goalie, pads: '#f4f6f8', crest, hand: player?.hand };
+    number, name, numberFill: ink, numberStroke: '#ffffff', goalie, pads: '#f4f6f8', crest, hand: player?.hand, hair: player ? hairOf(player.id) : undefined };
 }
 
 export type FigureRequest = { id: string; side: 0 | 1; goalie: boolean };
