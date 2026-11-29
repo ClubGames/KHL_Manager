@@ -50,6 +50,8 @@ type Actor = {
   on?: boolean;
   /** how he skates right now (skateGait.ts) and his own way of skating */
   gait?: GaitState; style?: SkateStyle;
+  /** the ceremonies (the entrance, the post-match): his speed in the last picture, his own rhythm standing about */
+  cSpeed?: number; seed?: number;
   /** the jolt of a hit he is staggering from (character space, eased in) */
   jolt?: { x: number; z: number; k: number };
 };
@@ -468,6 +470,27 @@ export function LiveScene3D(props: Props) {
       // the scene after the siren, posed at `ot` seconds: the figures, the officials, the Cup and its table, the captions
       let outroPosesNow: ReturnType<typeof outroPoses> | null = null;
       const cupAt = new T.Vector3();
+      /**
+       * The ceremonies' skating (the entrance, the post-match) the way the match's: his own style, a start, crossovers
+       * round the loops, a hard stop (snow off the blades) at the end of a brisk skate — from his scripted motion. Steps
+       * the stride phase and returns what the figure needs.
+       */
+      const ceremonyGait = (a: Actor, p: { x: number; z: number; speed: number; heading: number; stop?: number; walk?: number; shake?: number; wave?: number }, moved: number, turn: number, realDt: number) => {
+        a.style ??= styleOf(a.id, players[a.id]);
+        a.seed ??= (([...a.id].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 9973, 7) * 7919) % 9973) / 9973;
+        const g = a.gait ??= newGait(a.style), prev = a.cSpeed ?? p.speed;
+        a.cSpeed = p.speed;
+        const wk = p.walk ?? 0;
+        if (moved > 2.5) Object.assign(g, newGait(a.style)); // (a jump: a new start)
+        else if (realDt > 0 && realDt < .3) {
+          if ((p.stop ?? 0) > .3 && p.speed > .5) g.hold = Math.max(g.hold, .12);
+          // (stepGait reads the change in speed over a tenth of a second)
+          stepGait(g, { speed: p.speed, prevSpeed: p.speed - (p.speed - prev) * .1 / realDt, fwd: p.speed, lat: 0, turn, carrier: false, busy: wk > .2 || (p.shake ?? 0) > .05 || (p.wave ?? 0) > .05 }, realDt);
+          if (g.stop > .45 && p.speed > 1.8) spray.emit(p.x, p.z, Math.cos(p.heading), -Math.sin(p.heading), p.speed, realDt);
+        }
+        a.phase += moved * (1 / INTRO_STRIDE * strideRate(g) + (1 / WALK_CYCLE - 1 / INTRO_STRIDE) * wk) * Math.PI * 2;
+        return { gait: g, style: a.style, seed: a.seed, amp: clamp(p.speed / 7.5, 0, 1) };
+      };
       const poseOutro = (o: NonNullable<typeof outro>, ot: number, realDt: number, now: number) => {
         const plan = o.plan, P = outroPoses(plan, ot);
         outroPosesNow = P;
@@ -479,13 +502,13 @@ export function LiveScene3D(props: Props) {
           if (!p.visible) { a.lx = NaN; continue; }
           const fresh = Number.isNaN(a.lx), moved = fresh ? 0 : Math.hypot(p.x - a.lx, p.z - a.lz);
           const wk = p.walk;
-          a.phase += moved * (1 / INTRO_STRIDE + (1 / WALK_CYCLE - 1 / INTRO_STRIDE) * wk) * Math.PI * 2; a.lx = p.x; a.lz = p.z;
           const turn = fresh || realDt <= 0 ? 0 : angleDiff(a.heading, p.heading) / realDt;
+          const cg = ceremonyGait(a, p, moved, turn, realDt); a.lx = p.x; a.lz = p.z;
           a.group.position.set(p.x, p.y, p.z); a.group.rotation.set(0, p.heading, 0); a.heading = p.heading;
           if (!a.figure) continue;
           a.group.updateMatrixWorld(true);
           if (p.sit) { a.figure.sit({ seat: BENCH.seatTop, look: 0 }); continue; }
-          a.figure.skate(a.phase, clamp(p.speed / 9, 0, 1), undefined, p.cheer, { bank: clamp(turn * p.speed * .03, -.3, .3) * (1 - wk), shake: p.shake, pump: p.pump, kneel: p.kneel, slump: p.slump, trophy: p.trophy, noStick: p.noStick, t: ot, now: ot, walk: wk });
+          a.figure.skate(a.phase, cg.amp, undefined, p.cheer, { bank: clamp(turn * p.speed * .03, -.3, .3) * (1 - wk), shake: p.shake, pump: p.pump, kneel: p.kneel, slump: p.slump, trophy: p.trophy, noStick: p.noStick, t: ot, now: ot, walk: wk, gait: cg.gait, style: cg.style, seed: cg.seed, idle: p.speed < .3 && !p.cheer && !p.trophy ? 1 : 0 });
         }
         // the Cup: in the hands of whoever holds it (tilted back a little over his head), else on the table
         const cup = o.props.cup, holder = cupNow.holder ? actors.get(cupNow.holder) : undefined, hp = cupNow.holder ? P.get(cupNow.holder) : undefined;
@@ -1050,14 +1073,14 @@ export function LiveScene3D(props: Props) {
             const fresh = Number.isNaN(a.lx), moved = fresh ? 0 : Math.hypot(p.x - a.lx, p.z - a.lz);
             // long, easy strides: the stride phase from the distance skated (steps while he walks off the ice)
             const wk = p.walk ?? 0;
-            a.phase += moved * (1 / INTRO_STRIDE + (1 / WALK_CYCLE - 1 / INTRO_STRIDE) * wk) * Math.PI * 2; a.lx = p.x; a.lz = p.z;
             const turn = fresh || realDt <= 0 ? 0 : angleDiff(a.heading, p.heading) / realDt;
+            const cg = ceremonyGait(a, p, moved, turn, realDt); a.lx = p.x; a.lz = p.z;
             a.group.position.set(p.x, p.y, p.z); a.group.rotation.set(0, p.heading, 0); a.heading = p.heading;
             if (!a.figure) continue;
             a.group.updateMatrixWorld(true);
-            if (p.sit) { a.figure.sit({ seat: BENCH.seatTop, look: 0 }); continue; }
-            if (s.goalie && p.speed < .5) a.figure.goalie({ drop: 0, look: 0 });
-            else a.figure.skate(a.phase, clamp(p.speed / 9, 0, 1), undefined, p.wave, { bank: clamp(turn * p.speed * .03, -.3, .3) * (1 - wk), shake: p.shake, t: it, walk: wk });
+            if (p.sit) { a.figure.sit({ seat: BENCH.seatTop, look: p.look ?? 0 }); continue; }
+            if (s.goalie && p.speed < .5) a.figure.goalie({ drop: 0, look: p.look ?? 0, lateral: (p.idle ?? 0) * .12 * Math.sin(it * .5 + (a.seed ?? 0) * 6) * (1 - (p.still ?? 0)) });
+            else a.figure.skate(a.phase, cg.amp, undefined, p.wave, { bank: clamp(turn * p.speed * .03, -.3, .3) * (1 - wk), shake: p.shake, t: it, now: it, walk: wk, gait: cg.gait, style: cg.style, seed: cg.seed, idle: p.idle, look: p.look, tap: p.tap, still: p.still });
           }
           const crewNow = crewFor(ai).officials;
           introOfficials(plan, it, crewNow.map(c => ({ x: c.x, z: c.z }))).forEach((p, i) => {

@@ -445,9 +445,13 @@ export class PlayerFigure {
    * stick shot out one-handed at the puck (opts.reach).
    * Shots: the weight goes from the back skate onto the front one (the back skate comes off the ice in the follow-
    * through), the hips open with the shoulders and the shaft flexes as the blade loads into the ice.
+   * Standing about (the entrance, the post-match): opts.idle 0…1 — the weight going from one skate to the other, a
+   * skate slid back and forth, the blade worked on the ice, breathing (opts.t the time, opts.seed his own rhythm);
+   * opts.look — the head (and a little of the chest) turned that way (rad, + to his left); opts.tap 0…1 — the stick
+   * tapped on the ice; opts.still 0…1 — the anthem: upright and quiet, the stick planted in front.
    * Everything is solved for a right shot and mirrored for a left one.
    */
-  skate(phase: number, amp: number, shot?: number, cheer = 0, opts: { bank?: number; reach?: T.Vector3 | null; reachWeight?: number; kind?: ReleaseKind; deke?: number; check?: number; poke?: number; move?: LiveMove; moveT?: number; stagger?: number; down?: number; shake?: number; pump?: number; kneel?: number; bump?: number; t?: number; stance?: LiveStance; stanceT?: number; handle?: number; now?: number; walk?: number; slump?: number; noStick?: boolean; trophy?: number; pitch?: number; pitchLift?: number; gait?: Gait; style?: SkateStyle; jolt?: { x: number; z: number; k: number } | null; threat?: T.Vector3 | null; tight?: number; fallReach?: number } = {}) {
+  skate(phase: number, amp: number, shot?: number, cheer = 0, opts: { bank?: number; reach?: T.Vector3 | null; reachWeight?: number; kind?: ReleaseKind; deke?: number; check?: number; poke?: number; move?: LiveMove; moveT?: number; stagger?: number; down?: number; shake?: number; pump?: number; kneel?: number; bump?: number; t?: number; stance?: LiveStance; stanceT?: number; handle?: number; now?: number; walk?: number; slump?: number; noStick?: boolean; trophy?: number; pitch?: number; pitchLift?: number; gait?: Gait; style?: SkateStyle; jolt?: { x: number; z: number; k: number } | null; threat?: T.Vector3 | null; tight?: number; fallReach?: number; idle?: number; look?: number; tap?: number; still?: number; seed?: number } = {}) {
     this.reset();
     const slump = smooth(clamp01(opts.slump ?? 0)), trophy = clamp01(opts.trophy ?? 0), noStick = !!opts.noStick || trophy > 0;
     this.props(!noStick);
@@ -508,6 +512,10 @@ export class PlayerFigure {
     // plain skating (skateGait.ts): an explosive start, a hard stop, backwards, a shuffle, crossovers, one hand off
     // the stick — none of it while he walks, lies on the ice, kneels, blocks or fights
     const gt = opts.gait ?? NO_GAIT, sty = opts.style, plain = (1 - walk) * (1 - down) * (1 - kneel) * (1 - fgt) * (1 - cheer);
+    // standing about: alive (fades out as he skates off); still for the anthem
+    const stl = smooth(clamp01(opts.still ?? 0)), idl = smooth(clamp01(opts.idle ?? 0)) * plain * (1 - clamp01(amp * 3)), sd = opts.seed ?? 0, it = opts.t ?? 0;
+    const fid = idl * (1 - .85 * stl), lk = Math.max(-1.2, Math.min(1.2, opts.look ?? 0)), tp = smooth(clamp01(opts.tap ?? 0));
+    const sway = Math.sin(it * .55 + sd * 6.28), breath = Math.sin(it * 1.7 + sd * 3);
     const gBurst = smooth(clamp01(gt.burst)) * plain, gStop = smooth(clamp01(gt.stop)) * plain, gSS = gt.stopSide, gBack = smooth(clamp01(gt.back)) * plain;
     const gShuf = Math.max(-1, Math.min(1, gt.shuffle)) * plain, gCross = Math.max(-1, Math.min(1, gt.cross)) * plain, gOne = smooth(clamp01(gt.oneHand)) * plain;
     // Deeper knee bend on a hard stride, a little bob with every push.
@@ -516,7 +524,8 @@ export class PlayerFigure {
       + ot * .06 + vis * .08 + hus * .04 + Math.abs(hdl) * .05 + shove * .05 + prot * .1 + brd * .2 + swp * .12 + cStick * .2 + fgt * .06 - kick * .04
       - fHead * .05 + fTrip * .14 + fKnee * .05 + fHook * .05 + fCross * .04 + fBoard * .06 - fRough * .03
       + gBurst * .08 + gStop * .2 + gBack * .12 + Math.abs(gShuf) * .07 + (sty ? sty.low * .04 * (1 - walk) : 0)
-      + pDir * .08 + tight * .05 + jw * .1 + handIce * .26;
+      + pDir * .08 + tight * .05 + jw * .1 + handIce * .26
+      - stl * idl * .05 + idl * .012 * breath + fid * .02 * Math.max(0, Math.sin(it * .37 + sd * 9));
     // Shot profile: load (stick back, shoulders closed), whip through the puck, follow through.
     const s = shot === undefined ? -9 : shot;
     // a shot fake: the windup comes up and is held, the puck stays on the blade
@@ -528,7 +537,7 @@ export class PlayerFigure {
     // back skate is on the forehand side, −x; a backhand the other way round); `shift` + = toward the front skate
     const shotW = kind === 'pass' || kind === 'tip' ? .4 : 1, shift = (-.8 * load + follow) * Math.min(1.15, size) * shotW * (back ? -1 : 1);
     this.rig.position.set(.035 * Math.sin(phase) * lerp(amp, .7, walk) * (1 - cheer) * (1 - gStop) + bank * .1 + (opts.deke ?? 0) * .12 + wob * .08 + hip * .12 * m + gShuf * .05
-      + shift * .085 * m + jx * jw * .1, LIFT - crouch, -gStop * .06 + jz * jw * .08);
+      + shift * .085 * m + jx * jw * .1 + fid * .045 * sway, LIFT - crouch, -gStop * .06 + jz * jw * .08);
     // a body check turns the lead shoulder (the one away from the stick) into the man; a poke reaches with the top hand
     const twist = ((back ? .45 : -.55) * load + (back ? -.4 : .4) * follow) * size + deke * .5 + chk * .5 - poke * .3
       + toe * .3 + (mv === 'between' ? Math.sin(2 * Math.PI * mu) * .35 : 0) + hip * .9 + pin * .35 + wob * .3 - rch * .45
@@ -543,19 +552,22 @@ export class PlayerFigure {
       // a jolt from behind throws him forward, from the front back; over the front skate in a shot's follow-through
       + jz * jw * .42 + Math.max(0, shift) * .08 + tight * .06
       // his own style: a speed man leans into it, a power forward stands taller
-      + (sty ? sty.lean * .12 * amp * plain - Math.max(0, -sty.low) * .05 * plain : 0);
+      + (sty ? sty.lean * .12 * amp * plain - Math.max(0, -sty.low) * .05 * plain : 0)
+      // standing about: breathing; for the anthem upright
+      + idl * .018 * breath - stl * idl * .1;
     // Shoulders counter-rotate the stride a little (real skaters swing the upper body against the legs).
     const swing = .07 * lerp(amp, 1.2, walk) * Math.sin(phase) * (1 - load) * (1 - follow) * (1 - cheer) * (1 + 1.6 * hus) * (1 - blk);
     // a stop: the hips (and the legs with them) turned across the way he slides, the shoulders kept square to it
     // the hips open with the shot (and come round with the shoulders), turn across in a stop
     const hipTurn = gSS * gStop * .8 + ((back ? .28 : -.32) * load + (back ? -.3 : .34) * follow) * Math.min(1, size) * shotW * m
-      - pDir * tSgn * .4 * tLat * m; // (shielding: the hips come round too, the back to the checker)
+      - pDir * tSgn * .4 * tLat * m // (shielding: the hips come round too, the back to the checker)
+      + fid * .09 * Math.sin(it * .55 + sd * 6.28 + 1.1) + lk * idl * .08;
     if (hipTurn !== 0) this.turn('Hips', _t1.setFromAxisAngle(Y, hipTurn));
     this.turn('Abdomen', _q2.setFromAxisAngle(Y, -gSS * gStop * .7).multiply(_t1.setFromAxisAngle(Z, -bank * .45 - (opts.deke ?? 0) * .25 - hip * .35 * m + wob * .2 - Math.sign(jx) * handIce * .42)).multiply(_t2.setFromAxisAngle(X, lean * .55)));
     this.turn('Torso', _t1.setFromAxisAngle(Y, (twist * .6 + swing) * m).multiply(_t2.setFromAxisAngle(X, lean * .3)).multiply(_q.setFromAxisAngle(Z, -bank * .35 - Math.sign(jx) * handIce * .3)));
-    this.turn('Chest', _t1.setFromAxisAngle(Y, (twist * .4 + swing * .6) * m).multiply(_t2.setFromAxisAngle(X, lean * .25)));
+    this.turn('Chest', _t1.setFromAxisAngle(Y, (twist * .4 + swing * .6) * m + lk * .22).multiply(_t2.setFromAxisAngle(X, lean * .25)));
     // the head stays on the play: it turns back against the shoulders (and sells a deke the other way)
-    this.turn('Neck', _t1.setFromAxisAngle(X, -lean * .8 + slump * .72 - lay * .75).multiply(_t2.setFromAxisAngle(Z, bank * .5)).multiply(_q.setFromAxisAngle(Y, -twist * .55 * m - deke * .4 * m)));
+    this.turn('Neck', _t1.setFromAxisAngle(X, -lean * .8 + slump * .72 - lay * .75 - stl * idl * .1).multiply(_t2.setFromAxisAngle(Z, bank * .5)).multiply(_q.setFromAxisAngle(Y, -twist * .55 * m - deke * .4 * m + lk * .6)));
     this.root.updateMatrixWorld(true);
     const feet: [T.Vector3, T.Vector3] = [vec(0, 0, 0), vec(0, 0, 0)], yaw: [number, number] = [0, 0];
     const brace = (follow + load) * Math.min(1, size);
@@ -600,6 +612,8 @@ export class PlayerFigure {
       if (fKnee > 0 && i === 1) { feet[i].lerp(vec(-.46, .3, .22), fKnee); yaw[i] = lerp(yaw[i], -.6, fKnee); }
       // laid out: the legs straight, a little apart, the skates trailing (toes down on the ice)
       if (lay > 0) { feet[i].lerp(vec(side * .2, .03, -.12), lay); yaw[i] = lerp(yaw[i], side * .15, lay); }
+      // standing about: now and then a skate slid forward and back on the ice, the weight going onto the other one
+      if (fid > 0) { const sl = Math.max(0, Math.sin(it * .8 + sd * 4 + i * Math.PI)); feet[i].z += fid * .12 * sl * sl; feet[i].x += fid * .025 * sway * side; }
     });
     const knee = fKnee > 0 ? vec(-1, .1, .7) : vec(-.25, -.1, 1);
     this.legs(feet, [vec(.25, -.1, 1), knee], yaw);
@@ -662,6 +676,16 @@ export class PlayerFigure {
     if (ot > 0) {
       // a one-timer coming: the stick wound up high behind him (a slap shot's backswing), ready to swing through
       carry = mixV(carry, vec(-.72, 1.3, -.45), ot); carryTop = mixV(carryTop, vec(.12, 1.06 - crouch, .26), ot);
+    }
+    if (idl > 0) {
+      // standing about: the blade worked on the ice (a slow sweep side to side); for the anthem planted in front
+      carry = vec(carry.x + fid * .14 * Math.sin(it * .9 + sd * 3), carry.y, carry.z + fid * .1 * Math.sin(it * .6 + sd * 5));
+      carry = mixV(carry, vec(-.32, 0, .62), stl * idl); carryTop = mixV(carryTop, vec(.06, 1.08 - crouch, .22), stl * idl);
+    }
+    if (tp > 0) {
+      // tapping the stick on the ice (for a teammate, after the anthem)
+      const tap = Math.pow(Math.max(0, Math.sin(it * 8.5 + sd)), 2);
+      carry = mixV(carry, vec(-.48, .2 * tap, .9), tp); carryTop = mixV(carryTop, vec(.1, 1.04 - crouch, .3), tp);
     }
     if (call > 0) {
       // «Пас!»: the blade tapping the ice

@@ -14,6 +14,7 @@ import { INTRO_PACE, OFFICIALS_ZONE, gateOf, introCamera, introChapter, introCoa
 import { benchSeat, BENCH, COACH_Z, OFFICIALS_DOOR_X, TUNNEL } from '../src/components/arenaBenches';
 import { GOAL_SHOW, SLOW, goalReplay, momentReplay, pickMoment, replayAngle, replayCamera, replayLength, replayTau, celebrateCamera } from '../src/components/liveShow';
 import { toWorld } from '../src/components/replayCameras';
+import { newGait, stepGait } from '../src/components/skateGait';
 
 const r = parseRosterText(readFileSync('scripts/fixtures/test-roster.json', 'utf8'));
 const H = r.teams.find(t => t.id === 'ska')!, A = r.teams.find(t => t.id === 'avangard')!;
@@ -343,6 +344,51 @@ test('the entrance: officials out of their corridor, each team out of its tunnel
 });
 
 // ---- the broadcast between the plays: goal celebrations and replays ----
+test('the entrance is alive: brisk skates with a hard stop, crossovers round the loops, nobody a statue in line (eyes, stick taps, still for the anthem), a handshake also without a captain', () => {
+  const s = dressed(), plan = planIntro(s), T = plan.t, [H, A] = plan.teams;
+  const at = (t: number) => introPoses(plan, t);
+  // the captain skates to the officials briskly and pulls up hard (not an even ease in and out)
+  const cap = H.captain!.id, ta = T.hands + 5.5;
+  let peak = 0, stopAt = -1;
+  for (let t = T.hands; t < ta + .2; t += 1 / 60) { const p = at(t).get(cap)!; peak = Math.max(peak, p.speed); if ((p.stop ?? 0) > .5 && stopAt < 0) stopAt = t; }
+  assert.ok(peak > 3, `up to speed: ${peak.toFixed(2)} m/s`);
+  assert.ok(stopAt > ta - 1 && stopAt < ta, `a hard stop at the end (${(stopAt - ta).toFixed(2)} s)`);
+  // … and the stop reads as one in the skating (a held hard stop), the start as a burst
+  { const g = newGait(); let prev = 0, maxStop = 0;
+    for (let t = T.hands; t < ta + .3; t += 1 / 60) { const p = at(t).get(cap)!; if ((p.stop ?? 0) > .3 && p.speed > .5) g.hold = Math.max(g.hold, .12); stepGait(g, { speed: p.speed, prevSpeed: p.speed - (p.speed - prev) * 6, fwd: p.speed, lat: 0, turn: 0, carrier: false, busy: false }, 1 / 60); prev = p.speed; maxStop = Math.max(maxStop, g.stop); }
+    assert.ok(maxStop > .6, `the blades across: ${maxStop.toFixed(2)}`); }
+  // round the loops at warm-up pace: crossovers
+  { const id = A.order[3].id, r = plan.route.get(id)!, g = newGait(); let h0 = NaN, prev = 0, cross = 0;
+    for (let t = r.out + 1; t < r.peel; t += 1 / 30) { const p = at(t).get(id)!, turn = Number.isNaN(h0) ? 0 : (((p.heading - h0 + Math.PI * 3) % (Math.PI * 2)) - Math.PI) * 30; h0 = p.heading;
+      stepGait(g, { speed: p.speed, prevSpeed: prev, fwd: p.speed, lat: 0, turn, carrier: false, busy: false }, 1 / 30); prev = p.speed; cross = Math.max(cross, Math.abs(g.cross)); }
+    assert.ok(cross > .5, `crossovers: ${cross.toFixed(2)}`); }
+  // in line before the anthem: alive, each his own way — the eyes wander, not all the same
+  const liners = H.lined.filter(x => !x.goalie && x !== H.captain).map(x => x.id), t1 = T.anthem - 1;
+  for (const id of liners) assert.ok((at(t1).get(id)!.idle ?? 0) > .9, 'standing about, alive');
+  const looks = liners.map(id => at(t1).get(id)!.look ?? 0);
+  assert.ok(Math.max(...looks) - Math.min(...looks) > .15, `each looks his own way: ${looks.map(l => l.toFixed(2))}`);
+  const drift = Math.abs((at(t1).get(liners[0])!.look ?? 0) - (at(t1 - 3).get(liners[0])!.look ?? 0)) + Math.abs((at(t1).get(liners[1])!.look ?? 0) - (at(t1 - 3).get(liners[1])!.look ?? 0));
+  assert.ok(drift > .05, 'and the eyes move');
+  // the anthem: still, no taps, eyes ahead; the anthem over: the sticks tapped
+  for (const id of liners) { const p = at(T.anthem + 4).get(id)!; assert.ok((p.still ?? 0) > .95 && (p.tap ?? 0) < .01 && Math.abs(p.look ?? 0) < .02, 'still for the anthem'); }
+  assert.ok(liners.filter(id => (at(T.posts + .6).get(id)!.tap ?? 0) > .5).length >= liners.length / 2, 'the sticks tapped after the anthem');
+  // the captains' handshake: the line watches its captain
+  { const t = T.hands + 7, c = at(t).get(H.captain!.id)!, p = at(t).get(liners[0])!;
+    const want = Math.atan2(-(c.z - p.z), c.x - p.x); let d = want - (p.heading + (p.look ?? 0)); d = Math.atan2(Math.sin(d), Math.cos(d));
+    assert.ok(Math.abs(d) < .35 || Math.abs(p.look ?? 0) > 1.15, `eyes on the captain (${d.toFixed(2)})`); }
+  // a teammate in close-up: the others tap their sticks for him; the other team does not
+  const shot = plan.shots.find(x => x.side === 0 && x.kind === 'leader')!, tm = (shot.t0 + shot.t1) / 2;
+  assert.ok(liners.filter(id => id !== shot.id).every(id => (at(tm).get(id)!.tap ?? 0) > .5), 'sticks tapped for the teammate');
+  assert.ok(A.lined.filter(x => !x.goalie).every(x => (at(tm).get(x.id)!.tap ?? 0) < .01), 'not by the other team');
+  // a team without a captain: its best starting skater greets the officials (no handshake skipped), no «captain» close-up
+  const noCap = s.map(x => ({ ...x, captain: x.side === 1 ? false : x.captain })), p2 = planIntro(noCap);
+  assert.ok(p2.teams[1].captain && p2.teams[1].captain.start && !p2.teams[1].captain.goalie, 'an acting captain');
+  assert.ok(p2.t.present - p2.t.hands > 15, 'the handshake is on');
+  assert.ok(!p2.shots.some(x => x.side === 1 && x.kind === 'captain'), 'no «captain» close-up');
+  // nobody teleports: every skater moves continuously over the whole entrance
+  { let prev = at(0); for (let t = 1 / 30; t < T.length; t += 1 / 30) { const now = at(t); for (const [id, q] of now) { const o = prev.get(id)!; if (q.visible && o.visible && !q.sit && !o.sit) assert.ok(Math.hypot(q.x - o.x, q.z - o.z) < .45, `${id} at ${t.toFixed(2)}`); } prev = now; } }
+});
+
 test('replays: the real frames again with slow motion around the key moment; the moments worth one; TV angles', () => {
   const g = goalReplay(100, 26.6, 'ГОЛ! Петров', 'p');
   assert.equal(replayTau(g, 0), g.from); assert.ok(Math.abs(replayTau(g, replayLength(g)) - g.to) < 1e-9);
