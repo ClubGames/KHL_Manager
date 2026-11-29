@@ -1558,37 +1558,35 @@ export function ensurePlayoffDay(state: GameState) {
 const names = (state: GameState, ids: string[]) => ids.map((id) => state.players[id]?.name).join(', ');
 
 /** `cash` — rubles the manager adds to the offer (negative: he asks the partner to pay). */
+/**
+ * What a club would answer to the deal right now — the same checks `proposeTrade` makes, without making it (the
+ * trade window shows the answer live as the deal is put together). `close` — refused, but within a tenth of it.
+ */
+export function tradeVerdict(state: GameState, partnerId: string, give: string[], get: string[], cash = 0): { status: 'empty' | 'blocked' | 'no' | 'close' | 'yes'; reason: string; ratio: number } {
+  if (!give.length && !get.length && !cash) return { status: 'empty', reason: 'Выберите игроков: своих слева, партнёра справа', ratio: 0 };
+  const user = state.teams[state.userTeamId];
+  const w = tradeWindow(state);
+  if (!w.open) return { status: 'blocked', reason: w.text, ratio: 0 };
+  const shape = tradeShapeProblem(give, get, cash);
+  if (shape) return { status: 'empty', reason: shape, ratio: 0 };
+  if (cash > 0 && user.budget < cash) return { status: 'blocked', reason: `В бюджете клуба нет ${formatTradeCash(cash)} на доплату`, ratio: 0 };
+  if (give.some((id) => get.includes(id))) return { status: 'blocked', reason: 'Игрок не может быть с обеих сторон', ratio: 0 };
+  const problem = userSideProblem(state, give, get);
+  if (problem) return { status: 'blocked', reason: `Обмен невозможен: ${problem}`, ratio: 0 };
+  const ev = evaluateTrade(state, partnerId, give, get, cash);
+  if (ev.ok) return { status: 'yes', reason: ev.reason, ratio: ev.ratio };
+  const margin = give.length === 0 || get.length === 0 ? 1.1 : 1.03;
+  return { status: ev.ratio >= margin * 0.9 && !/отклоняет: (?!по их оценке)/.test(ev.reason) ? 'close' : 'no', reason: ev.reason, ratio: ev.ratio };
+}
+
 export function proposeTrade(partnerId: string, give: string[], get: string[], cash = 0): { ok: boolean; reason: string } {
   let out: { ok: boolean; reason: string } = { ok: false, reason: '' };
   store.update((state) => {
     const U = state.userTeamId;
     const user = state.teams[U];
-    const w = tradeWindow(state);
-    if (!w.open) {
-      out = { ok: false, reason: w.text };
-      return;
-    }
-    const shape = tradeShapeProblem(give, get, cash);
-    if (shape) {
-      out = { ok: false, reason: shape };
-      return;
-    }
-    if (cash > 0 && user.budget < cash) {
-      out = { ok: false, reason: `В бюджете клуба нет ${formatTradeCash(cash)} на доплату` };
-      return;
-    }
-    if (give.some((id) => get.includes(id))) {
-      out = { ok: false, reason: 'Игрок не может быть с обеих сторон' };
-      return;
-    }
-    const problem = userSideProblem(state, give, get);
-    if (problem) {
-      out = { ok: false, reason: `Обмен невозможен: ${problem}` };
-      return;
-    }
-    const ev = evaluateTrade(state, partnerId, give, get, cash);
-    if (!ev.ok) {
-      out = ev;
+    const v = tradeVerdict(state, partnerId, give, get, cash);
+    if (v.status !== 'yes') {
+      out = { ok: false, reason: v.reason };
       return;
     }
     executeTrade(state, U, partnerId, give, get, cash);
@@ -1596,7 +1594,7 @@ export function proposeTrade(partnerId: string, give: string[], get: string[], c
     const toUser = [get.length ? names(state, get) : '', cash < 0 ? money : ''].filter(Boolean).join(' и ');
     const toPartner = [give.length ? names(state, give) : '', cash > 0 ? money : ''].filter(Boolean).join(' и ');
     addNews(state, 'trade', `${give.length && get.length ? 'Обмен' : 'Сделка'} с ${state.teams[partnerId].name}: в ${user.name} — ${toUser}, в ${state.teams[partnerId].short} — ${toPartner}`, U);
-    out = ev;
+    out = { ok: true, reason: v.reason };
   });
   return out;
 }

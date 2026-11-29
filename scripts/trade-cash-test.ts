@@ -67,5 +67,34 @@ G.store.update((s) => { s.teams.ska.budget = 1_500_000_000; s.teams[partner].bud
 const broke = evaluateTrade(st(), partner, [mine[0].id], [], -50e6);
 check('a club without money cannot pay', !broke.ok && /нет таких денег/.test(broke.reason), broke.reason);
 
+// The live answer in the trades window: tradeVerdict says beforehand what proposeTrade will answer.
+{
+  const v0 = G.tradeVerdict(st(), partner, [], [], 0);
+  check('an empty deal: «соберите сделку»', v0.status === 'empty', v0.reason);
+  const sv = st();
+  const us = sv.teams.ska.players.filter((id) => sv.players[id].position !== 'G');
+  const them = sv.teams[partner].players.filter((id) => sv.players[id].position !== 'G');
+  let agree = 0, seen = { yes: 0, close: 0, no: 0, blocked: 0 } as Record<string, number>;
+  let n = 0;
+  for (let i = 0; i < 80; i++) {
+    const give = [us[(i * 7) % us.length], ...(i % 3 === 0 ? [us[(i * 11 + 3) % us.length]] : [])].filter((x, k, a) => a.indexOf(x) === k);
+    const get = [them[(i * 5) % them.length]];
+    const cash = [0, 0, 10e6, -10e6][i % 4];
+    const v = G.tradeVerdict(st(), partner, give, get, cash);
+    seen[v.status] = (seen[v.status] ?? 0) + 1;
+    const snap = JSON.stringify(st());
+    const r = G.proposeTrade(partner, give, get, cash);
+    n++;
+    if (r.ok === (v.status === 'yes') && (r.ok || r.reason === v.reason)) agree++;
+    else console.log('   mismatch', v.status, v.reason, '|', r.ok, r.reason);
+    G.store.set(JSON.parse(snap)); // undo, so every deal is tried on the same rosters
+  }
+  check('the verdict matches the real answer', agree === n, `${agree}/${n}; ${JSON.stringify(seen)}`);
+  check('the verdict has refusals, near misses and yeses', seen.no > 0 && seen.close > 0 && seen.yes > 0);
+  const before = JSON.stringify(st());
+  const c = G.tradeVerdict(st(), partner, [us[0]], [them[0]], 0);
+  check('the verdict leaves the state alone', JSON.stringify(st()) === before && c.status !== 'empty', c.status);
+}
+
 console.log(failed ? `\n${failed} CHECK(S) FAILED` : '\nALL CHECKS PASSED');
 process.exit(failed ? 1 : 0);
