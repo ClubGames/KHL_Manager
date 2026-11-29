@@ -36,6 +36,7 @@ try {
 
   // Trade block
   await page.getByRole('button', { name: 'Обмены', exact: true }).first().click();
+  await page.locator('[data-trade-tab="block"]').click();
   const tb = page.locator('[data-trade-block]');
   await tb.waitFor();
   await tb.locator('[data-want-pos="D"]').click();
@@ -54,15 +55,18 @@ try {
   ok(`trade block: wants D/75+, player put on the block, clubs polled (${offers} offers)`);
 
   // Scouted ratings on other clubs' players
+  await page.locator('[data-trade-tab="deal"]').click();
   const est = page.locator('[data-scout-ovr*="±"]').first();
   await est.waitFor();
   await est.locator('xpath=ancestor::*[self::button or self::div][1]').first().scrollIntoViewIfNeeded();
+  await page.locator('[data-trade-tab="scouts"]').click();
   const scoutPanel = page.locator('[data-scouting]');
   await scoutPanel.getByRole('button', { name: /^Изучить/ }).click();
   assert.equal(await read((s) => s.scouting.assignments.length), 1);
   ok('other players show "±" estimates; a scout can be sent to study the trade partner');
 
   // Player modal of a foreign player (from the wish-list matches): estimate + scout button
+  await page.locator('[data-trade-tab="block"]').click();
   await page.locator('[data-trade-wants] button.flex-1').first().click();
   const box = page.locator('[data-scout-box]');
   await box.waitFor({ timeout: 5000 }).catch(() => null);
