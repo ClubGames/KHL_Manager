@@ -60,7 +60,7 @@ type Trip = { fx: number; fz: number; t0: number; hop: boolean; dur: number; /**
   /** over the boards for real (PlayerFigure.vault) at x: `walk` ms getting there (up from the seat / skating in), `jump` ms the vault itself, swinging the legs to `lead` */
   vault?: { x: number; lead: 1 | -1; walk: number; jump: number } };
 /** How long the vault over the boards takes (ms). */
-const VAULT_MS = 850;
+const VAULT_MS = 1000;
 const HW3 = RINK.width / 2;
 /** Over the boards at x in front of a bench: within its front, near where he comes from. */
 const vaultX = (side: 0 | 1, x: number, near: number, span: number) => clamp(clamp(x, near - span, near + span), BENCH.x[side] - 3, BENCH.x[side] + 3);
@@ -744,8 +744,8 @@ export function LiveScene3D(props: Props) {
               const gate = bench && (hold > 0 ? !!fr?.gate : !!f.stopped);
               const door = gate ? benchDoor(a.side, track && hold > 0 ? track.x : p.x) : undefined;
               if (bench && !gate) {
-                // up from the seat to the boards, the vault, and only then away on his skates (the vault ends as the hold does)
-                const H = hold > 0 ? hold * 1000 : 1000, walk = clamp(H + 150 - VAULT_MS, 200, 600);
+                // up from the seat to the boards and the climb (PlayerFigure.vault): he lands and pushes off as the rink lets him go
+                const H = hold > 0 ? hold * 1000 : 1000, walk = clamp(H - VAULT_MS * .8, 120, 600);
                 a.trips = (a.trips ?? 0) + 1;
                 a.enter = { fx: p.x, fz: p.z, t0: now, hop: false, dur: walk + VAULT_MS + 320, vault: { x: vaultX(a.side, track?.x ?? p.x, p.x, 1.2), lead: (a.trips + a.id.length) % 2 ? 1 : -1, walk, jump: VAULT_MS } };
               } else {
@@ -1076,8 +1076,11 @@ export function LiveScene3D(props: Props) {
             const turn = fresh || realDt <= 0 ? 0 : angleDiff(a.heading, p.heading) / realDt;
             const cg = ceremonyGait(a, p, moved, turn, realDt); a.lx = p.x; a.lz = p.z;
             a.group.position.set(p.x, p.y, p.z); a.group.rotation.set(0, p.heading, 0); a.heading = p.heading;
+            // over the boards onto his bench seat: the figure stands on the boards' line and climbs
+            if (p.vault) a.group.position.set(p.vault.x, 0, p.vault.z);
             if (!a.figure) continue;
             a.group.updateMatrixWorld(true);
+            if (p.vault) { a.figure.vault(p.vault.u, { lead: p.vault.lead, from: p.vault.from, to: p.vault.to }); continue; }
             if (p.sit) { a.figure.sit({ seat: BENCH.seatTop, look: p.look ?? 0 }); continue; }
             if (s.goalie && p.speed < .5) a.figure.goalie({ drop: 0, look: p.look ?? 0, lateral: (p.idle ?? 0) * .12 * Math.sin(it * .5 + (a.seed ?? 0) * 6) * (1 - (p.still ?? 0)) });
             else a.figure.skate(a.phase, cg.amp, undefined, p.wave, { bank: clamp(turn * p.speed * .03, -.3, .3) * (1 - wk), shake: p.shake, t: it, now: it, walk: wk, gait: cg.gait, style: cg.style, seed: cg.seed, idle: p.idle, look: p.look, tap: p.tap, still: p.still });
