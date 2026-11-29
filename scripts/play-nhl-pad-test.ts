@@ -172,6 +172,30 @@ test('defence: RT switches the player, LT keeps him facing the puck, LB blocks s
   assert.ok(stance > plain + 8, 'the stance blocks many more');
 });
 
+test('switch: RT with the left stick picks the man it points at (not just the one nearest the puck); the auto switch leaves him alone', () => {
+  const setup = () => {
+    const { k, p, me, c } = onDefence(7);
+    k.setAutoSwitch(true);
+    const mates = p.skaters(0).filter((a: any) => a !== me);
+    // the carrier attacks our net; one teammate right by the puck, another far up the ice to the side of the stick
+    Object.assign(c, { x: 18, y: 15, vx: -2, vy: 0 });
+    p.puck.x = 18.4; p.puck.y = 15;
+    Object.assign(me, { x: 26, y: 15 });
+    const [nearPuck, up, far, other] = mates;
+    Object.assign(nearPuck, { x: 16, y: 13, vx: 0, vy: 0, act: null, stun: 0 });
+    Object.assign(up, { x: 26, y: 25, vx: 0, vy: 0, act: null, stun: 0 });
+    if (far) Object.assign(far, { x: 40, y: 15, vx: 0, vy: 0, act: null, stun: 0 });
+    if (other) Object.assign(other, { x: 34, y: 6, vx: 0, vy: 0, act: null, stun: 0 });
+    return { k, p, me, nearPuck, up };
+  };
+  { const { k, p, nearPuck } = setup(); steps(k, 1, pad({ pass: true })); assert.equal(p.ctl, nearPuck.id, 'stick left alone: the man nearest the puck'); }
+  { const { k, p, up } = setup(); steps(k, 1, pad({ pass: true, mx: 0, my: 1 }));
+    assert.equal(p.ctl, up.id, 'stick toward him: that man, though another is nearer the puck');
+    steps(k, 50, pad({ my: 0.1 }));
+    assert.equal(p.ctl, up.id, 'the auto switch does not take control off him at once'); }
+  { const { k, p, me, nearPuck } = setup(); steps(k, 1, pad({ pass: true, mx: -1, my: 0 })); assert.equal(p.ctl, nearPuck.id, 'toward the puck: the man there'); void me; }
+});
+
 test('d-pad: right changes the forwards only, left the defence pair only; up / down call the forecheck and breakout', () => {
   const k = make(7), p = priv(k);
   toPlay(k); p.mode = 'play';
