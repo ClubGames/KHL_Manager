@@ -587,6 +587,19 @@ export interface ModRef {
   roster: string | null;
 }
 
+/** Kind of a league calendar event (schedule.json `events[].type`). */
+export type CalendarEventType = 'break' | 'allstar' | 'deadline' | 'freeze' | 'custom';
+/** A league calendar event as the mod gives it: dates are `YYYY-MM-DD`, `from`..`to` inclusive. */
+export interface CalendarEvent {
+  type: CalendarEventType;
+  title: string;
+  note?: string;
+  from: string;
+  to: string;
+  /** the day itself: All-Star game day, last day of trades; for the rest — `from` */
+  date: string;
+}
+
 export interface GameState {
   version: number;
   saveId: string;
@@ -635,6 +648,12 @@ export interface GameState {
   splitsSeason?: string;
   /** KHL All-Star Weekend result for the current season */
   allStar?: AllStarResult | null;
+  /**
+   * League calendar events from the mod's schedule.json `events` (pauses, All-Star, trade deadline, moratorium…),
+   * dated for `calendarEventsSeason`; later seasons move them by whole years. None — the built-in formulas.
+   */
+  calendarEvents?: CalendarEvent[];
+  calendarEventsSeason?: string;
   /** fan support 0..100: gate revenue, press reactions */
   fans?: number;
   /** what the user's scouts know about players of other clubs */

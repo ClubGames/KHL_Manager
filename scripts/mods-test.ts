@@ -58,7 +58,7 @@ async function main() {
     const hl = mods.find((m) => m.id === DEFAULT_MOD_ID)!;
     assert.ok(hl, 'the built-in league is listed');
     assert.equal(hl.name, 'ХЛ — Хоккейная Лига 2026/27');
-    assert.equal(hl.schedule, null, 'the calendar is generated');
+    assert.equal(hl.schedule, 'schedule.json', 'league dates come from the mod calendar (the games are generated)');
     assert.equal(hl.cover, './mods/HL_2627/cover.svg');
     if (!HAS_MOD) assert.deepEqual(mods.map((m) => m.id), [DEFAULT_MOD_ID], 'no phantom KHL_2627 entry');
     // no index file at all (a hand-made static copy): the built-in folder is still found, KHL_2627 only if it is there

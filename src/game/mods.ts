@@ -2,13 +2,15 @@
 //   mods/<id>/mod.json       name and description (optional)
 //   mods/<id>/roster.json    clubs, players, coaches (same format as before)
 //   mods/<id>/schedule.json  one shared regular-season calendar for all clubs (optional: generated when absent)
+//                            and the league dates in `events` (pauses, All-Star, trade deadline, moratorium; may come
+//                            alone — the game then builds the games around those pauses)
 //   mods/<id>/logos/…        club logos, referenced from roster.json `teams[].logo` relative to the folder
 // A static site can't list a folder, so the available mods are named in mods/index.json (the build regenerates it
 // from the folders it finds).
 import type { GameState, ModRef } from '../types';
 import { fetchRoster } from './roster';
 import type { NormalizedRoster } from './roster';
-import { parseScheduleFile } from './schedule';
+import { parseCalendarEvents, parseScheduleFile, scheduleDateToDay } from './schedule';
 import { ensureModWorker, storedFile, storedMods } from './modStore';
 
 export const MODS_ROOT = './mods';
@@ -182,9 +184,20 @@ export async function loadMod(m: ModEntry): Promise<NormalizedRoster> {
     } catch {
       json = undefined; // no calendar file: the game builds one
     }
-    if (json !== undefined) {
+    // league dates (pauses, All-Star, trade deadline, moratorium); a file may bring only them
+    const ev = json !== undefined ? parseCalendarEvents(json, r.season) : { warnings: [] };
+    r.warnings.push(...ev.warnings);
+    if (ev.events) r.calendarEvents = { season: r.season, events: ev.events };
+    const games = Array.isArray(json) ? json : (json as { games?: unknown } | undefined)?.games;
+    if (json !== undefined && !(ev.events && (!Array.isArray(games) || !games.length))) {
       try {
         const sch = parseScheduleFile(json, r.teams.map((t) => t.id), r.season, 1);
+        for (const e of ev.events ?? []) {
+          if (e.type !== 'break') continue;
+          const a = scheduleDateToDay(e.from, r.season), b = scheduleDateToDay(e.to, r.season);
+          const n = sch.days.slice(a, b + 1).reduce((k, d) => k + d.length, 0);
+          if (n) sch.warnings.push(`Календарь: на паузу «${e.title}» (${e.from}–${e.to}) назначено матчей: ${n}`);
+        }
         r.schedule = { days: sch.days, nextId: sch.nextId };
         r.warnings.push(...sch.warnings);
         if (sch.gamesPerTeam !== null && sch.gamesPerTeam !== r.gamesPerTeam) {

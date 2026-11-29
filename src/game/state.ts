@@ -4,7 +4,7 @@ import { adoptRosterCoachMarket, changeTeamFocus, ensureCoachingState, fireCoach
 import type { Coach, CoachPitch, PlayerPitch, TeamFocus, TeamIntervention } from '../types';
 import { useSyncExternalStore } from 'react';
 import type { Award, FacilityKey, Game, GameResult, GameState, Lineup, NewsItem, NewsType, Series, Team, TeamTactics, YouthTrainingPlan } from '../types';
-import { buildSchedule, isWeekendDay, regularSeasonLength, seasonDateObj } from './schedule';
+import { buildSchedule, eventBreaks, isWeekendDay, regularSeasonLength, seasonDateObj, seasonDateOnly, seasonEvents } from './schedule';
 import { GameSim } from './engine';
 import { buildSimTeam } from './simTeam';
 import { assignScout, cancelScout, ensureScouting, scoutGame, stepScouting } from './scouting';
@@ -34,7 +34,7 @@ import { activeKhlCount, aiShouldMatchOfferSheet, canHaveNmc, canSignTwoWay, isO
 import { getDerby, isFarEastClub } from './derbies';
 import { upgradeLegacyClubColors } from './clubColors';
 import {
-  allStarTargetDay,
+  allStarDay,
   canPlaceInLtir,
   canPlayThroughInjury,
   computeHomeGateRevenue,
@@ -312,9 +312,11 @@ export function createGameState(r: NormalizedRoster, userTeamId: string): GameSt
   setCurrentLeague(r.leagueName, r.farmName);
   const teamOrder = r.teams.map((t) => t.id);
   // the mod's schedule.json when it has one; otherwise the built-in generator (same calendar for the same roster)
+  // calendar events of the mod (pauses, All-Star, trade deadline): a generated calendar leaves their pauses empty
+  const calendar = r.calendarEvents ? { calendarEvents: r.calendarEvents.events.map((e) => ({ ...e })), calendarEventsSeason: r.calendarEvents.season } : {};
   const { days, nextId } = r.schedule
     ? { days: r.schedule.days.map((d) => d.map((g) => ({ ...g }))), nextId: r.schedule.nextId }
-    : buildSchedule(r.teams, r.gamesPerTeam, 1, r.season);
+    : buildSchedule(r.teams, r.gamesPerTeam, 1, r.season, eventBreaks(r.calendarEvents ? seasonEvents({ ...calendar, league: { season: r.season } as GameState['league'] }) : null));
   const teams: Record<string, Team> = {};
   for (const t of r.teams) teams[t.id] = t;
   newsId = 1;
@@ -354,6 +356,7 @@ export function createGameState(r: NormalizedRoster, userTeamId: string): GameSt
     waivers: [],
     rfaOffers: [],
     allStar: null,
+    ...calendar,
     fans: 60,
     press: null,
     inboxDismissed: {},
@@ -1123,7 +1126,7 @@ function postDay(state: GameState) {
   }
 
   // KHL All-Star Weekend (Неделя Звёзд КХЛ: Запад vs Восток + Конкурс мастерства)
-  if (state.phase === 'season' && !state.allStar && regLen >= 24 && state.day === allStarTargetDay(regLen)) {
+  if (state.phase === 'season' && !state.allStar && regLen >= 24 && state.day === allStarDay(state, regLen)) {
     const asg = simulateAllStarWeekend(state);
     if (asg) {
       state.allStar = asg;
@@ -1207,10 +1210,19 @@ function postDay(state: GameState) {
 
   state.announcedWindows ??= [];
   if (state.phase === 'season') {
+    // pauses and other dates of the mod's calendar make the news on their first day
+    const events = seasonEvents(state);
+    for (const e of events ?? []) {
+      const key = `ev:${e.index}`;
+      if ((e.type !== 'break' && e.type !== 'custom') || e.from !== state.day || state.announcedWindows.includes(key)) continue;
+      state.announcedWindows.push(key);
+      const span = e.to > e.from ? ` (до ${seasonDateOnly(e.to, regularSeasonLength(state.schedule), state.league.season)})` : '';
+      addNews(state, 'info', `${e.type === 'break' ? 'Пауза в чемпионате' : 'Календарь'} ${LG()}: ${e.title}${span}.${e.note ? ' ' + e.note : ''}`);
+    }
     const w = tradeWindow(state);
     if (w.windowId === 'freeze' && !state.announcedWindows.includes('freeze')) {
       state.announcedWindows.push('freeze');
-      addNews(state, 'trade', `Пауза сборных: объявлен временный мораторий ${LG()} на обмены между клубами.`);
+      addNews(state, 'trade', events ? `${w.windowTitle}: объявлен мораторий ${LG()} на обмены между клубами.` : `Пауза сборных: объявлен временный мораторий ${LG()} на обмены между клубами.`);
     } else if (w.windowId === 'winter' && !state.announcedWindows.includes('winter')) {
       state.announcedWindows.push('winter');
       addNews(state, 'trade', `Открыто зимнее («преддедлайновое») окно обменов ${LG()} — клубы ведут финальную гонку за усилением.`);

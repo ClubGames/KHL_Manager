@@ -1,7 +1,7 @@
 import { recordSeasonHistory, resetSeasonSplits } from './careerStats';
 import { ensureTeamManagement } from './coaching';
 import type { GameState, OffseasonPlan, YouthTrainingPlan } from '../types';
-import { buildSchedule } from './schedule';
+import { buildSchedule, eventBreaks, seasonEvents } from './schedule';
 import { formatMoney, isDefense, isGoalie, payroll, salaryDemand } from './ratings';
 import { autoLineup, byOvr, clearTradeCache, groupOf, lineupConstraintsFor, sanitizeLineup } from './ai';
 import { defaultTactics, emptyRecord, emptyStats } from './defaults';
@@ -270,7 +270,8 @@ export function beginNewSeason(state: GameState) {
     const opts = lineupConstraintsFor(state, t.id);
     t.lineup = t.id === user.id ? sanitizeLineup(t.lineup, t.players, P, opts) : autoLineup(t.players, P, opts);
   }
-  const { days, nextId } = buildSchedule(state.teamOrder.map((id) => state.teams[id]), state.league.gamesPerTeam, 1, state.league.season);
+  // the mod's calendar events keep their dates every season: the generator leaves their pauses empty
+  const { days, nextId } = buildSchedule(state.teamOrder.map((id) => state.teams[id]), state.league.gamesPerTeam, 1, state.league.season, eventBreaks(seasonEvents(state)));
   state.schedule = days;
   state.day = 0;
   state.nextGameId = nextId;
