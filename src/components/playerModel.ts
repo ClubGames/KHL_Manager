@@ -12,6 +12,7 @@ import type { LiveMove, LiveStance } from '../game/rinkPlayback';
 import type { FallKind, FallState } from './fallMotion';
 import { NO_GAIT, type Gait, type SkateStyle } from './skateGait';
 import { BLADE, bakeColors, bladeGeometry, shaftGeometry, stickLook } from './stickModel';
+import { armBend, segmentGap } from './limbClearance';
 
 /**
  * Rigged 3D hockey players for the goal replay. One skinned template is loaded once and cloned per
@@ -300,6 +301,8 @@ export class PlayerFigure {
   private wrapRoll: Record<string, number> = {};
   /** an arm's reach (shoulder to wrist, straight) */
   private armLen = .56;
+  /** Upright stick work only: falls, goalies and fights have their own contact constraints. */
+  private armClearance = false;
   /** this frame's requests for the hands off the stick (want → resolveArms) */
   private armReq: { sd: 'L' | 'R'; prio: number; at: T.Vector3; pole: T.Vector3; w: number }[] = [];
   /** each hand's eased offset from its grip (character space) while something has it off the stick, and when */
@@ -617,24 +620,26 @@ export class PlayerFigure {
     // the body: the torso, the thighs, the shins (capsules: bone to bone, radius)
     const chest = P('Chest'), caps: [T.Vector3, T.Vector3, number][] = [[P('Hips'), chest, .17], [chest, P('Neck'), .15]];
     for (const sd of ['L', 'R']) { const k = P('LowerLeg' + sd); caps.push([P('UpperLeg' + sd), k, .095], [k, P('Foot' + sd), .07]); }
-    const seg = new T.Vector3(), tmp = new T.Vector3();
-    // closest points between the shaft (heel + dir·t, t in [a, b]) and a capsule's axis: [shaft t, distance, push]
-    const near = (a0: number, b0: number, c: [T.Vector3, T.Vector3, number]) => {
-      let best = { t: a0, d: 1e9, push: new T.Vector3() };
-      const ax = seg.copy(c[1]).sub(c[0]), al = ax.lengthSq();
-      for (let i = 0; i <= 16; i++) {
-        const t = a0 + (b0 - a0) * i / 16, p = heel.clone().addScaledVector(dir, t);
-        const u = al > 1e-6 ? clamp01(tmp.copy(p).sub(c[0]).dot(ax) / al) : 0, q = c[0].clone().addScaledVector(ax, u), d = p.distanceTo(q);
-        if (d < best.d) best = { t, d, push: p.sub(q) };
+    // A raised blade/heel in a windup can itself enter the jersey. Turning the shaft
+    // about an embedded pivot cannot clear it: first move that pivot outside the kit.
+    for (let it = 0; this.armClearance && it < 3; it++) for (const [a, b, r] of caps.slice(0, 2)) {
+      const n = segmentGap(heel, heel, a, b);
+      if (n.distance < r + .035) {
+        if (n.push.lengthSq() < 1e-8) n.push.set(0, 0, 1);
+        heel.addScaledVector(n.push.normalize(), r + .036 - n.distance);
       }
-      return best;
+    }
+    const near = (a0: number, b0: number, c: [T.Vector3, T.Vector3, number]) => {
+      const n = segmentGap(heel.clone().addScaledVector(dir, a0), heel.clone().addScaledVector(dir, b0), c[0], c[1]);
+      return { t: lerp(a0, b0, n.s), d: n.distance, push: n.push };
     };
     const swing = (t: number, by: T.Vector3) => { const p = heel.clone().addScaledVector(dir, t).add(by); dir.copy(p.sub(heel).normalize()); };
     const reach = (s: T.Vector3) => { const rel = s.clone().sub(heel), pr = rel.dot(dir); return { rel, pr, perp: Math.sqrt(Math.max(0, rel.lengthSq() - pr * pr)) }; };
     // (where the hands are meant to go on it: the top hand's point, the bottom hand a natural gap below it) — with the
     // knob end up, the top hand no higher than a hand's breadth under his chest (a steep stick: he chokes down it, the
     // knob sticking up past the glove, rather than holding it up by his face; a shot's release the same)
-    const capY = sT.y - .22;
+    const capY = heel.y > .35 && heel.y < sT.y
+      ? Math.max(sT.y - .22, Math.min(sT.y - .08, heel.y + .15)) : sT.y - .22;
     const capT = (t: number) => (dir.y > .15 && heel.y + dir.y * t > capY ? Math.max(L * .5, (capY - heel.y) / dir.y) : t);
     let tT = capT(topMax);
     const pull = (t: number, sh: T.Vector3, k: number) => {
@@ -672,8 +677,8 @@ export class PlayerFigure {
       // out of the body (the blade's own end of it, by his skates, does not count: it is on the ice beside them): the
       // legs pushed off the way it is already off them; the torso always in front of him — a stick across the body to
       // behind it (the knob back by the far hip) comes round in front of his stomach and chest, never through them
-      for (let k = 0; k < (pass === 3 ? 2 : 1); k++) for (let ci = caps.length - 1; ci >= 0; ci--) {
-        const c = caps[ci], n = near(.12, topMax + .04, c), need = c[2] + .03 - n.d;
+      for (let k = 0; k < (pass === 3 ? 8 : 1); k++) for (let ci = caps.length - 1; ci >= 0; ci--) {
+        const c = caps[ci], n = near(ci < 2 ? 0 : .12, topMax + .04, c), need = c[2] + .03 - n.d;
         if (need <= 0) continue;
         if (ci < 2) {
           const p = heel.clone().addScaledVector(dir, n.t), q = p.clone().sub(n.push), side = Math.abs(p.x - q.x);
@@ -734,7 +739,7 @@ export class PlayerFigure {
         for (const k of [.9, .84, .78]) {
           tT = best.top; pull(best.top - GRIP.gap, sL, k); settle(3);
           const again = place(), rtA = reach(sT);
-          const clear = caps.every(c => near(.12, topMax + .04, c).d > c[2] + .02);
+          const clear = caps.every((c, ci) => near(ci < 2 ? 0 : .12, topMax + .04, c).d > c[2] + .02);
           if (again.lowFree < best.lowFree && rtA.perp < R && clear) { best = again; bestDir = dir.clone(); if (best.lowFree <= 0) break; }
         }
         dir.copy(bestDir);
@@ -771,15 +776,66 @@ export class PlayerFigure {
     }
     const sided = () => { this.knobSide = sideUsed || (this.knobSide && Math.abs(dir.x) < .2 ? this.knobSide : 0); };
     sided();
+    // Fit the arms as well as the shaft: a shaft outside a hip can still demand a
+    // fully extended cross-body forearm through the stomach. Search nearby knob
+    // positions only when no elbow on the IK circle can clear the authored grip.
+    const lengths = (sd: string, sh: T.Vector3) => { const e = P('LowerArm' + sd); return [sh.distanceTo(e), e.distanceTo(P('Hand' + sd))] as const; };
+    const lt = lengths(topSd, sT), ll = lengths(lowSd, sL);
+    const armCost = (f: typeof fit) => {
+      let depth = 0;
+      for (const [sd, sh, t, lens, weight] of [[topSd, sT, f.top, lt, 1], [lowSd, sL, f.low, ll, 1 - f.lowFree]] as const) {
+        if (weight < .1) continue;
+        const h = heel.clone().addScaledVector(dir, t);
+        h.z -= FIST;
+        // Reserve the small inward/downward collarbone motion applied by arm().
+        const posedShoulder = sh.clone().add(vec(sd === 'L' ? -.02 : .02, -.04, .01));
+        const dep = armBend(posedShoulder, h, lens[0], lens[1], vec(sd === 'L' ? 1 : -1, -.6, -.3), caps.slice(0, 2), null, 12).depth;
+        depth = Math.max(depth, dep * weight, Math.max(0, posedShoulder.distanceTo(h) - this.armLen) * weight);
+      }
+      return depth;
+    };
+    const clearGrips = (f: typeof fit) => {
+      if (!this.armClearance || armCost(f) < .015) return f;
+      const original = dir.clone(), knob = heel.clone().addScaledVector(dir, f.top);
+      let best = f, bestDir = dir.clone();
+      const cost = (g: typeof fit) => {
+        const shaftDepth = Math.max(0, ...caps.map((c, ci) => c[2] + .02 - near(ci < 2 ? 0 : .12, topMax + .04, c).d));
+        return 10 * Math.max(armCost(g), shaftDepth) + 1.5 * g.lowFree + .02 * (1 - dir.dot(original))
+          + (warm ? .3 * (1 - dir.dot(pf!.dir)) : 0);
+      };
+      let score = cost(f);
+      const targets: T.Vector3[] = [];
+      if (warm && pf!.heel) targets.push(pf!.heel.clone().addScaledVector(pf!.dir, pf!.top));
+      for (const dz of [.08, .16, .26, .38]) for (const dx of [0, -.12, .12, -.24, .24]) for (const dy of [0, -.12, .12]) targets.push(knob.clone().add(vec(dx, dy, dz)));
+      for (const dx of [-.18, 0, .18]) for (const dy of [-.12, 0, .12]) for (const dz of [.25, .4, .55]) targets.push(vec(sT.x + dx, chest.y - .12 + dy, chest.z + dz));
+      for (const target of targets) {
+        dir.copy(target).sub(heel).normalize();
+        // Choke down a steeper shaft when necessary; forcing a fixed shallow lie
+        // can leave the only reachable grip on the opposite side of the torso.
+        if (heel.y < .1 && (dir.y > .96 || heel.y + dir.y * L > caps[1][1].y + .1)) continue;
+        if (caps.some((c, ci) => near(ci < 2 ? 0 : .12, topMax + .04, c).d < c[2] + .016)) continue;
+        const candidate = place();
+        const value = cost(candidate);
+        if (value < score) { best = candidate; bestDir = dir.clone(); score = value; }
+      }
+      dir.copy(bestDir);
+      return best;
+    };
+    fit = clearGrips(fit);
     this.fitHeel = heel.clone();
-    return this.easeFit(fit, dir, () => place());
+    return this.easeFit(fit, dir, () => {
+      // Smoothing is only a proposal. Re-project it against THIS frame's posed body before
+      // either the stick or the hands are drawn; an interpolation between safe poses need not be safe.
+      settle(3);
+      return clearGrips(place());
+    });
   }
   /**
    * Frame to frame, the stick moves as a stick does: the fit eased toward this frame's from the last one (carrying it
    * and skating a critically damped spring, about a tenth of a second; in a shot or a move a few hundredths) — the solve has more than one answer near a boundary (the knob by one hip or by the other,
    * the bottom hand on or off it), and a jump between them read as the arms twitching from side to side. Only with a
    * clock (`fitClock`, the scene's time): a still pose, a first frame, a jump in time or a rewind are taken as they are.
-   * `refit` places the hands on the eased shaft again (for the few frames of the ease it may brush his front).
+   * `refit` clears the eased shaft against the current body before placing the hands on it again.
    */
   private easeFit(fit: { top: number; low: number; lowFree: number }, dir: T.Vector3, refit: () => { top: number; low: number; lowFree: number }) {
     const now = this.fitClock, prev = this.lastFit;
@@ -883,8 +939,26 @@ export class PlayerFigure {
     }
   }
   /** One arm onto a world point, the elbow toward a world pole, the upper arm's twist solved with it. */
-  private arm(side: 'L' | 'R', target: T.Vector3, pole: T.Vector3) {
+  private arm(side: 'L' | 'R', target: T.Vector3, pole: T.Vector3, held = false) {
     const b = this.bones, sg = side === 'L' ? 1 : -1;
+    if (this.armClearance) {
+      const p = this.root.worldToLocal(target.clone());
+      const P = (n: string) => this.root.worldToLocal(b[n].getWorldPosition(new T.Vector3()));
+      const chest = P('Chest');
+      // Requests (a hook, elbow, fist pump, or the wrist offset behind a grip) can
+      // themselves lie inside the jersey. An elbow pole cannot fix an embedded wrist.
+      for (let it = 0; it < 3; it++) for (const [a, z, r] of [[P('Hips'), chest, .17], [chest, P('Neck'), .15]] as const) {
+        const n = segmentGap(p, p, a, z);
+        const depth = r + .055 - n.distance;
+        if (depth > 0) {
+          const q = p.clone().sub(n.push);
+          // Route a crossing hand over the FRONT of the jersey, not around whichever
+          // side a near-zero radial vector happens to choose on this particular frame.
+          p.z = q.z + Math.sqrt(Math.max(0, (r + .057) ** 2 - (p.x - q.x) ** 2 - (p.y - q.y) ** 2));
+        }
+      }
+      target = this.world(p);
+    }
     // the collarbone goes with the arm: down when the hand is low (the T-pose pad stood up in a peak over a hanging
     // arm), forward when it reaches in front or across the body
     const tl = this.root.worldToLocal(target.clone()), sh = b['UpperArm' + side].getWorldPosition(_f), shl = this.root.worldToLocal(sh);
@@ -911,10 +985,40 @@ export class PlayerFigure {
       const prev = this.dirWorld(prevL); prev.addScaledVector(along, -prev.dot(along));
       if (prev.lengthSq() > 1e-4) { prev.normalize(); use = (perp.lengthSq() > 1e-8 ? perp.normalize() : perp).multiplyScalar(firm).addScaledVector(prev, 1 - firm); if (use.lengthSq() < 1e-6) use = prev; }
     }
+    if (this.armClearance) use = this.clearArmPole(side, s0, target, use, held);
     solveLimb(b['UpperArm' + side], b['LowerArm' + side], b['Hand' + side], target, use, undefined, 0, this.fold[side]);
     // (kept: the elbow's actual way off the shoulder–hand line, in character space)
     const e = b['LowerArm' + side].getWorldPosition(new T.Vector3()), n = e.sub(s0); n.addScaledVector(along, -n.dot(along));
     if (n.lengthSq() > 1e-6) this.elbowN[side] = n.normalize().applyQuaternion(this.root.getWorldQuaternion(new T.Quaternion()).invert());
+  }
+
+  /** Prefer clearing the padded torso by turning the elbow, without stretching either bone.
+   * If no elbow can clear an impossible wrist target, route the wrist around the front. The elbow has one free degree of freedom: a circle about shoulder–wrist.
+   * Search that circle only when the authored pole collides, preferring the smallest change.
+   * All distances are character-space metres, so rink rotation/scale do not change the answer. */
+  private clearArmPole(side: 'L' | 'R', shoulder: T.Vector3, target: T.Vector3, pole: T.Vector3, held: boolean): T.Vector3 {
+    const P = (n: string) => this.root.worldToLocal(this.bones[n].getWorldPosition(new T.Vector3()));
+    const s = this.root.worldToLocal(shoulder.clone()), h = this.root.worldToLocal(target.clone());
+    const e = P('LowerArm' + side), wrist = P('Hand' + side), chest = P('Chest');
+    const caps: [T.Vector3, T.Vector3, number][] = [[P('Hips'), chest, .17], [chest, P('Neck'), .15]];
+    const localPole = pole.clone().applyQuaternion(this.root.getWorldQuaternion(new T.Quaternion()).invert());
+    const a = s.distanceTo(e), b = e.distanceTo(wrist);
+    let best = armBend(s, h, a, b, localPole, caps, this.elbowN[side]);
+    // If the requested wrist is unreachable without crossing the ribs (notably a
+    // free-hand gesture), bring it round the front rather than straight through him.
+    if (best.depth > .012) {
+      let score = best.depth * 100, at = h;
+      const limit = held && side === this.topSd && best.depth < .06;
+      for (const dz of [.04, .08, .12, .18, .26, .36, .5]) for (const dx of [0, .08, .16, .26, .36]) {
+        if (limit && Math.hypot(dx, dz) > .085) continue;
+        const p = h.clone().add(vec((side === 'L' ? 1 : -1) * dx, 0, dz));
+        const bend = armBend(s, p, a, b, localPole, caps, this.elbowN[side], 16);
+        const cost = bend.depth * 100 + p.distanceTo(h);
+        if (cost < score) { best = bend; at = p; score = cost; }
+      }
+      target.copy(this.world(at));
+    }
+    return this.dirWorld(best.pole);
   }
 
   /** Mirror a character-space point across the body (left ↔ right) for a figure of the other hand. */
@@ -951,6 +1055,23 @@ export class PlayerFigure {
     }
     this.holdOn(topSd, g.top, topPole, g.dir, 1);
     this.holdOn(lowSd, low, lowPole, g.dir, 1 - free, 1 - .4 * loose);
+    if (this.armClearance && free < .1) {
+      const palm = () => this.root.worldToLocal(this.gloveGrp[lowSd]!.children[0].getWorldPosition(new T.Vector3()));
+      let best = low.clone(), error = palm().distanceTo(low);
+      // Slide the lower glove up before letting it leave the shaft: a cross-body carry
+      // needs a shorter grip than a windup. Do not pull a closed fist through the ribs.
+      const retry = error > .1;
+      if (retry) for (const by of [.04, .08, .12, .16, .2]) {
+        const gap = low.distanceTo(g.top), travel = Math.min(by, gap - GRIP.near);
+        if (travel <= 0) break;
+        const at = low.clone().addScaledVector(g.dir, travel);
+        this.holdOn(lowSd, at, lowPole, g.dir, 1, 1 - .4 * loose);
+        const miss = palm().distanceTo(at);
+        if (miss < error) { error = miss; best = at; }
+        if (error < .08) break;
+      }
+      if (retry) this.holdOn(lowSd, best, lowPole, g.dir, 1, 1 - .4 * loose);
+    }
   }
   /**
    * One hand onto the stick at `at` (character space): the arm solved, then the glove turned round the shaft — the
@@ -959,7 +1080,7 @@ export class PlayerFigure {
    */
   private holdOn(sd: 'L' | 'R', at: T.Vector3, pole: T.Vector3, dir: T.Vector3, on: number, closed = 1) {
     const poleW = this.dirWorld(pole);
-    this.arm(sd, this.world(at), poleW);
+    this.arm(sd, this.world(at), poleW, on > .9);
     if (on <= .01 || !this.gloveGrp[sd]) return;
     this.wrap(sd, dir, on * closed);
     // the fist's middle on the shaft: the wrist back from it, along the fingers
@@ -967,7 +1088,7 @@ export class PlayerFigure {
     const off = fist.sub(hand.getWorldPosition(new T.Vector3()));
     if (off.lengthSq() < 1e-6) return;
     off.setLength(FIST * on);
-    this.arm(sd, this.world(at).sub(off), poleW);
+    this.arm(sd, this.world(at).sub(off), poleW, on > .9);
     this.wrap(sd, dir, on * closed, 1);
   }
   /** The glove turned round the shaft (character-space direction `dir`), weight `k`: the forearm rolls up to 45°, the wrist the rest (up to 80°). */
@@ -1079,6 +1200,7 @@ export class PlayerFigure {
     this.reset();
     this.handClock = opts.now;
     const slump = smooth(clamp01(opts.slump ?? 0)), trophy = clamp01(opts.trophy ?? 0), noStick = !!opts.noStick || trophy > 0;
+    this.armClearance = !this.kit.goalie && !this.kit.official && !noStick && opts.move !== 'fight' && !opts.fall && (opts.down ?? 0) < .05;
     this.props(!noStick);
     const m = this.hand, kind = opts.kind ?? 'wrist';
     // walking on the skates (off the ice: out of the tunnel, over the bench floor): upright, a step with each foot
@@ -1102,7 +1224,7 @@ export class PlayerFigure {
     // (a directed jolt replaces most of the plain wobble)
     const wob = stag * Math.sin(stag * 18) * (1 - .7 * clamp01(jo?.k ?? 0));
     // the manager's goal celebrations (moveT over the whole of it): in quickly, held, out at the end
-    const cw = (k: LiveMove) => (mv === k ? smooth(clamp01(mu / .1)) * (1 - smooth(clamp01((mu - .86) / .14))) : 0);
+    const cw = (k: LiveMove) => (mv === k ? smooth(clamp01(mu / .25)) * (1 - smooth(clamp01((mu - .7) / .3))) : 0);
     const cArms = cw('cel1'), cBow = cw('cel2'), cSky = cw('cel3'), cEar = cw('cel4');
     const cStick = Math.max(cw('celStick'), cw('celStickPump')), cKnee = Math.max(cw('celKnee'), cw('celKneePump'));
     const cPump = Math.max(cw('celPump'), cw('celStickPump'), cw('celKneePump'));
@@ -1146,7 +1268,8 @@ export class PlayerFigure {
     const fallReach = smooth(clamp01(opts.fallReach ?? 0)) * (opts.reach ? 1 : 0);
     const brd = st === 'board' ? stw : 0, swp = st === 'sweep' ? stw : 0;
     const blk = Math.max(st === 'block' ? stw : 0, dive), ot = st === 'oneTimer' ? stw : 0, call = st === 'call' ? stw : 0, vis = st === 'vision' ? stw : 0, hus = st === 'hustle' ? stw : 0;
-    const hdl = Math.max(-1, Math.min(1, opts.handle ?? 0)), shove = w('push'), now = opts.now ?? 0;
+    // Blocking/one-timer poses own the stick; carrying input must not twist it through that pose.
+    const hdl = Math.max(-1, Math.min(1, opts.handle ?? 0)) * (1 - blk) * (1 - ot), shove = w('push'), now = opts.now ?? 0;
     const kneel = Math.max(smooth(clamp01(opts.kneel ?? 0)), (st === 'block' ? stw : 0) * .9);
     // (leaning: with a jolt, and into the checker when he shields the puck or has a man on him)
     bank += jx * jw * .34 + Math.sign(jx) * handIce * .3 + tSide * (pDir * .2 + tight * .12) * tNear;
@@ -1278,7 +1401,7 @@ export class PlayerFigure {
     const knee = fKnee > 0 ? vec(-1, .1, .7) : vec(-.25, -.1, 1);
     this.legs(feet, [vec(.25, -.1, 1), knee], yaw);
     // Stick (right-shot frame): blade on the ice at the forehand side, ≈1 m ahead, 0.55 m right.
-    let carry = vec(-.52 + .07 * Math.sin(phase) * amp + deke * .8, .0, .98), carryTop = vec(.1 + deke * .2, 1.02 - crouch, .3);
+    let carry = vec(-.52 + .07 * Math.sin(phase) * amp + deke * .55, .0, .98), carryTop = vec(.1 + deke * .2, 1.02 - crouch, .3);
     // his own style of carrying it: a dangler far out in front and wide, the blade flat; a power forward in close with
     // the blade riding a little off the ice; a stay-at-home defenceman the long stick out in the lane
     if (sty && plain > 0) {
@@ -1305,7 +1428,7 @@ export class PlayerFigure {
     if (mv === 'toe') {
       // the toe turned over the puck: pulled back in to the skates, then dragged across to the backhand side
       const pull = smooth(mu / .55), across = smooth((mu - .45) / .45);
-      carry = mixV(carry, vec(lerp(-.55, .38, across), 0, lerp(.95, .28, pull) + across * .15), Math.min(1, bell * 1.6));
+      carry = mixV(carry, vec(lerp(-.55, .38, across), 0, lerp(.95, .5, pull) + across * .15), Math.min(1, bell * 1.6));
       carryTop = mixV(carryTop, vec(.05, .95 - crouch, .3), toe);
     } else if (mv === 'between') {
       // forehand → between the skates (blade almost under him) → out on the backhand
@@ -1391,7 +1514,10 @@ export class PlayerFigure {
     }
     if (cStick > 0) {
       // riding the stick like a horse: the shaft between the legs, the blade on the ice behind, the knob out in front
-      carry = mixV(carry, vec(-.05, 0, -.75), cStick); carryTop = mixV(carryTop, vec(.0, .78 - crouch, .45), cStick);
+      carry = mixV(carry, vec(-.05, 0, -.75), cStick);
+      // Bring the blade round the outside of the skates, not straight through both legs.
+      carry.x -= .65 * Math.sin(Math.PI * cStick);
+      carryTop = mixV(carryTop, vec(.0, .78 - crouch, .45), cStick);
     }
     if (cBow > 0) {
       // the bow and arrow: the stick held out level in front like a bow
