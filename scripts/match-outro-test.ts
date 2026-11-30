@@ -160,4 +160,25 @@ test('outroSpecOf: a plain win, a series clinched, the final clinched (the Cup),
   assert.deepEqual([c.kind, c.winner, c.series, c.end, c.cup], ['cup', 0, [4, 3], 'so', 'Кубок Гагарина']);
 });
 
+test('after a shootout (only the goalies on the ice) the camera finds the winners pouring off the bench — no empty crease', () => {
+  for (const winner of [0, 1] as const) {
+    const list = teams(3).map(s => {
+      const last = s.goalie && s.starter, seat = benchSeat(s.side, Number(s.id.split('-')[1]));
+      return { ...s, onIce: last, x: last ? (s.side === winner ? 24.6 : 21) : seat.x, z: last ? (s.side === winner ? 0 : 4) : seat.z, heading: undefined };
+    });
+    const plan = planOutro({ winner, kind: 'win', score: [2, 3], star: `${winner}-3` } as never, list, winner ? [-26, 26] : [26, -26]);
+    for (let t = 0; t <= 3; t += .25) {
+      const P = outroPoses(plan, t), cam = outroCamera(plan, t, P);
+      const fx = cam.look.x - cam.pos.x, fz = cam.look.z - cam.pos.z, fl = Math.hypot(fx, fz);
+      const seen = [...P].filter(([id, p]) => {
+        if (!id.startsWith(`${winner}-`)) return false;
+        const dx = p.x - cam.pos.x, dz = p.z - cam.pos.z, d = Math.hypot(dx, dz);
+        return d < 25 && (dx * fx + dz * fz) / (d * fl) > Math.cos(cam.fov * .8 * Math.PI / 180);
+      }).length;
+      assert.ok(seen >= 4, `winner ${winner}, ${t.toFixed(2)} s: ${seen} of the winners in the picture`);
+      assert.ok(Math.abs(cam.pos.z) < HW - 1 && Math.abs(cam.pos.x) < HL, `camera inside the rink ${JSON.stringify(cam.pos)}`);
+    }
+  }
+});
+
 console.log(`\n${pass} passed`);
