@@ -628,6 +628,9 @@ export function outroCamera(plan: OutroPlan, t: number, poses: Map<string, Outro
   return at(t);
 }
 
+/** The winners start on their bench (a shootout: only the goalies were on the ice at the end). */
+const fromBench = (plan: OutroPlan) => plan.skaters.filter(s => s.side === plan.spec.winner && !s.goalie && s.onIce).length < 2;
+
 function shotCam(plan: OutroPlan, shot: OutroShot, t: number, poses: Map<string, OutroPose>): OutroCam {
   const W = plan.spec.winner, sg = Math.sign(plan.nets[W]) || 1;
   const winners = plan.skaters.filter(s => s.side === W).map(s => s.id);
@@ -637,9 +640,12 @@ function shotCam(plan: OutroPlan, shot: OutroShot, t: number, poses: Map<string,
     case 'mob': {
       // on the pile at the crease (the bench pours over the boards toward it)
       const crease = { x: plan.nets[W] - sg * 1.7, z: 0 }, cc = centroid(poses, winners) ?? crease;
-      const c = { x: lerp(crease.x, cc.x, .25), z: lerp(crease.z, cc.z, .25) };
-      // from the slot in front of the pile, a little to the cameras' side, easing in
-      const d = lerp(9.5, 7, smooth(u));
+      // (after a shootout nobody but the goalie is on the ice: the pile is still on the bench — on them pouring over the
+      // boards and skating across, not on an empty crease for the three seconds they take to get there)
+      const far = fromBench(plan) ? smooth(clamp((Math.hypot(cc.x - crease.x, cc.z - crease.z) - 3) / 9, 0, 1)) : 0;
+      const w = .25 + .6 * far, c = { x: lerp(crease.x, cc.x, w), z: lerp(crease.z, cc.z, w) };
+      // from the slot in front of the pile, a little to the cameras' side, easing in (further back while they cross)
+      const d = lerp(9.5, 7, smooth(u)) + 3 * far;
       return { pos: { x: clamp(c.x - sg * d * .8, -27, 27), y: lerp(4.2, 2.8, smooth(u)), z: clamp(c.z + d * .6, -12, 13.5) }, look: { x: c.x, y: 1, z: c.z }, fov: 40 };
     }
     case 'loser': {

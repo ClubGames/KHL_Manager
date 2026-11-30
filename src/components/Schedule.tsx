@@ -580,9 +580,11 @@ export function Schedule({ onPlay }: { onPlay: (g: Game) => void }) {
                           {isToday && <span className="sm:hidden w-1.5 h-1.5 rounded-full bg-accent shrink-0" />}
                           {!isToday && games.length > 0 && <span className="hidden sm:inline text-[10px] text-muted tabular-nums">{games.length} м.</span>}
                         </div>
-                        <div className="hidden sm:block text-[10px] text-muted/60 leading-tight">
-                          {dayIdx === null ? '' : dayIdx < regLen && games.length === 0 ? (dayIdx === asgDay ? (pauseEvent?.type === 'allstar' ? pauseEvent.title : 'Матч звёзд') : dayIdx < firstMatchDay ? 'до старта' : pauseEvent ? pauseEvent.title : `пауза ${LG()}`) : 'выходной клуба'}
-                        </div>
+                        {/* (not under a mark that already says it: the two ran into each other) */}
+                        {(() => {
+                          const cap = dayIdx === null ? '' : dayIdx < regLen && games.length === 0 ? (dayIdx === asgDay ? (pauseEvent?.type === 'allstar' ? pauseEvent.title : 'Матч звёзд') : dayIdx < firstMatchDay ? 'до старта' : pauseEvent ? pauseEvent.title : `пауза ${LG()}`) : 'выходной клуба';
+                          return markEvents.some((e) => e.title === cap) ? null : <div className="hidden sm:block text-[10px] text-muted/60 leading-tight">{cap}</div>;
+                        })()}
                       </div>
                     )}
 
@@ -590,7 +592,7 @@ export function Schedule({ onPlay }: { onPlay: (g: Game) => void }) {
                     {(isDeadline || inFreeze || isWinterOpen || markEvents.length > 0) && (
                       <div className={cn('hidden sm:block absolute left-1 right-1 top-5 space-y-0.5')}>
                         {markEvents.map((e) => (
-                          <span key={e.index} data-calendar-mark={e.type} title={e.note ?? e.title} className={cn('block text-[9px] font-bold uppercase px-1 py-0.5 rounded truncate', EVENT_BADGE[e.type].cls)}>
+                          <span key={e.index} data-calendar-mark={e.type} title={e.note ?? e.title} className={cn('block text-[9px] font-bold uppercase px-1 py-0.5 rounded leading-[1.15] break-words line-clamp-2', EVENT_BADGE[e.type].cls)}>
                             {e.title}
                           </span>
                         ))}

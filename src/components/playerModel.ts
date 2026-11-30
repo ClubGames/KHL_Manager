@@ -258,7 +258,8 @@ export class PlayerFigure {
   /** the scene's clock for this frame's stick fit (skate's `now`), and the last fit (easeFit) */
   private fitClock: number | undefined;
   private lastFit: { at: number; dir: T.Vector3; vel: T.Vector3; top: number; low: number; lowFree: number } | null = null;
-  /** how quickly the fit follows (s): slower carrying it and skating, quick in a shot or a move */
+  /** how quickly the fit follows (s): slower carrying it and skating, quick in a move, quickest in a shot (the stick
+   *  whips through: three hundredths behind it left the bottom glove off the shaft through a backhand's follow-through) */
   private fitEase = .09;
   /** a stick stood up steeper when the blade is in by his skates (fitStick): how much, and the knob kept this far under his neck */
   private fitClose = 0;
@@ -1329,7 +1330,7 @@ export class PlayerFigure {
     // the shaft loads as the blade digs in behind the puck (a slap shot most), springs back through the release
     const flexK = kind === 'slap' ? .1 : kind === 'snap' ? .075 : kind === 'wrist' ? .06 : kind === 'backhand' ? .04 : .02;
     this.flex = s < -.45 || s > .25 ? 0 : flexK * Math.sin(Math.PI * clamp01((s + .45) / .7));
-    if (!noStick) { this.fitClock = opts.now; this.fitEase = shot !== undefined || mv ? .03 : .09; this.fitClose = mv ? 0 : shot !== undefined ? 1 : carryK; this.fitKnob = shot !== undefined ? .14 : .08; this.fitGap = GRIP.gap + (kind === 'slap' ? .15 : kind === 'wrist' || kind === 'snap' ? .1 : kind === 'backhand' ? .06 : 0) * Math.max(load, follow * .5); this.grip(heel, top, vec(1, -.6, -.6), vec(-1, -.8, -.3)); }
+    if (!noStick) { this.fitClock = opts.now; this.fitEase = shot !== undefined ? .02 : mv ? .03 : .09; this.fitClose = mv ? 0 : shot !== undefined ? 1 : carryK; this.fitKnob = shot !== undefined ? .14 : .08; this.fitGap = GRIP.gap + (kind === 'slap' ? .15 : kind === 'wrist' || kind === 'snap' ? .1 : kind === 'backhand' ? .06 : 0) * Math.max(load, follow * .5); this.grip(heel, top, vec(1, -.6, -.6), vec(-1, -.8, -.3)); }
     else {
       // no stick: the gloves at his sides, fists up when he cheers; a Cup at the chest (.5) and high overhead (1)
       const c = smooth(cheer), hold = smooth(clamp01(trophy * 2)), high = smooth(clamp01((trophy - .5) * 2));
