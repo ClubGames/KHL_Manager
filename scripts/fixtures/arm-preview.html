@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Проверка анимаций рук</title>
+<style>body{margin:0;background:#14232f;color:#e7f1f7;font:15px system-ui}canvas{display:block;width:100vw;height:100vh}header{position:fixed;top:18px;left:20px;display:flex;gap:12px;align-items:center;flex-wrap:wrap}select,button,input{accent-color:#4ee0be;font:inherit}select,button{background:#213e50;color:white;border:1px solid #517185;padding:8px;border-radius:6px}footer{position:fixed;bottom:18px;left:20px;color:#b1c4d1}label{display:flex;gap:6px;align-items:center}</style>
+<header><b>Анимации рук · реальная модель</b><select id="action"></select><select id="hand"><option>L</option><option>R</option></select><button id="pause">Пауза</button><label>Скорость <input id="speed" type="range" min=".1" max="1.5" step=".1" value="1"></label><label>Кадр <input id="frame" type="range" min="0" max="1" step=".001" value="0"></label></header>
+<footer>Мышь: вращение камеры и приближение. Страница для Vite: /scripts/fixtures/arm-preview.html</footer>
+<script type="module">
+import * as T from 'three';
+import {OrbitControls} from 'three/examples/jsm/controls/OrbitControls.js';
+import {loadPlayerTemplate,PlayerFigure} from '/src/components/playerModel.ts';
+const renderer=new T.WebGLRenderer({antialias:true});renderer.setPixelRatio(Math.min(devicePixelRatio,2));renderer.setSize(innerWidth,innerHeight);document.body.append(renderer.domElement);
+const scene=new T.Scene();scene.background=new T.Color('#14232f');const camera=new T.PerspectiveCamera(38,innerWidth/innerHeight,.01,100);camera.position.set(2.5,1.9,3.5);
+const controls=new OrbitControls(camera,renderer.domElement);controls.target.set(0,.9,.15);controls.update();
+scene.add(new T.HemisphereLight('#d6eeff','#475665',2.5));const light=new T.DirectionalLight('#ffffff',3);light.position.set(3,5,2);scene.add(light);
+const floor=new T.Mesh(new T.PlaneGeometry(200,200),new T.MeshStandardMaterial({color:'#ccdce4',roughness:.65}));floor.rotation.x=-Math.PI/2;floor.position.y=-.025;scene.add(floor);const grid=new T.GridHelper(20,40,'#9fb8c7','#b1c9d4');grid.position.y=-.02;scene.add(grid);
+const template=await loadPlayerTemplate(),kit={jersey:'#c22',trim:'#fff',trim2:'#101820',pants:'#101820',socks:'#c22',sockTrim:'#fff',helmet:'#c22',glove:'#152431',number:'17',numberFill:'#fff',numberStroke:'#000'};
+const action=document.querySelector('#action'),hand=document.querySelector('#hand'),slider=document.querySelector('#frame');
+const shots=['wrist','snap','slap','backhand','pass','saucer','tip'];const moves=['side','toe','between','spin','fake','shoulder','hip','pin','lift','reach','push','kick','cel1','cel2','cel3','cel4','celStick','celKnee','celPump','fHook','fHigh'];const stances=['block','oneTimer','call','vision','hustle','protect','board','sweep'];
+for(const x of ['carry',...shots,...moves,...stances]){const option=document.createElement('option');option.textContent=x;action.append(option)}
+let figure,time=0,clock=0,paused=false,last=performance.now();
+function reset(){if(figure){scene.remove(figure.root);figure.dispose()}figure=new PlayerFigure(template,{...kit,hand:hand.value});scene.add(figure.root);time=0;clock=0;}
+reset();action.onchange=hand.onchange=reset;document.querySelector('#pause').onclick=()=>{paused=!paused;document.querySelector('#pause').textContent=paused?'Продолжить':'Пауза'};slider.oninput=()=>{time=+slider.value*3;paused=true;clock=0;figure.armMotion.reset();document.querySelector('#pause').textContent='Продолжить';};
+function draw(){requestAnimationFrame(draw);const now=performance.now(),dt=Math.min(.05,(now-last)/1000);last=now;if(!paused){const step=dt*+document.querySelector('#speed').value;time=(time+step)%3;clock+=step;}const u=time/3,k=action.value,opts={now:clock,reach:new T.Vector3(-.4,0,1),reachWeight:1};let shot;
+if(shots.includes(k))shot=-1+u*2.9,opts.kind=k;else if(moves.includes(k))opts.move=k,opts.moveT=u;else if(stances.includes(k))opts.stance=k,opts.stanceT=Math.sin(u*Math.PI);else opts.reach.x=Math.sin(time*3)*.7;
+figure.skate(time*7,.5,shot,0,opts);slider.value=u;renderer.render(scene,camera)}draw();
+onresize=()=>{renderer.setSize(innerWidth,innerHeight);camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix()};
+window.armPreview={figure:()=>figure,scene,camera,renderer,controls};
+</script></html>

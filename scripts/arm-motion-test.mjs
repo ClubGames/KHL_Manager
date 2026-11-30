@@ -1,0 +1,95 @@
+// Run: node scripts/arm-motion-test.mjs
+// Time-domain regression tests for the display controller (no browser/GLB needed).
+import assert from 'node:assert/strict';
+import { Quaternion, Vector3 } from 'three';
+import { createServer } from 'vite';
+const server = await createServer({ server: { middlewareMode: true }, appType: 'custom' });
+try {
+  const { ArmMotion } = await server.ssrLoadModule('/src/components/armMotion.ts');
+  let passed = 0;
+  const test = (name, fn) => { fn(); passed++; console.log('✓', name); };
+  const axis = new Vector3(0, 1, 0), identity = new Quaternion();
+  const target = new Quaternion().setFromAxisAngle(axis, Math.PI * .9);
+  const run = (fps, negate = false) => {
+    const motion = new ArmMotion(), frames = [];
+    motion.rotation('arm', identity, motion.begin(0));
+    const goal = negate ? new Quaternion(-target.x, -target.y, -target.z, -target.w) : target;
+    for (let i = 1; i <= fps * 2; i++) frames.push(motion.rotation('arm', goal, motion.begin(i / fps)));
+    return frames;
+  };
+  test('a target discontinuity cannot instantly rotate an arm', () => {
+    assert.ok(identity.angleTo(run(30)[0]) < .07);
+  });
+  test('joint speed and angular acceleration are bounded, including a 162 degree target change', () => {
+    const frames = run(120);
+    let previous = identity, previousSpeed = 0;
+    for (const q of frames) {
+      const speed = previous.angleTo(q) * 120;
+      assert.ok(speed < 10.001, `speed ${speed}`);
+      assert.ok(Math.abs(speed - previousSpeed) * 120 < 101, `acceleration ${Math.abs(speed - previousSpeed) * 120}`);
+      previous = q; previousSpeed = speed;
+    }
+    assert.ok(previous.angleTo(target) < .001, 'must converge, not just freeze the arm');
+  });
+  test('quaternion sign changes never cause a wrist to turn the long way round', () => {
+    const a = run(60), b = run(60, true);
+    a.forEach((q, i) => assert.ok(q.angleTo(b[i]) < 1e-6));
+  });
+  test('30, 60 and 120 FPS give the same motion at shared timestamps', () => {
+    const a = run(30), b = run(60), c = run(120);
+    a.forEach((q, i) => {
+      assert.ok(q.angleTo(b[i * 2 + 1]) < .001);
+      assert.ok(q.angleTo(c[i * 4 + 3]) < .001);
+    });
+  });
+  test('pause does not advance position, grip, or angular velocity', () => {
+    const motion = new ArmMotion();
+    motion.rotation('arm', identity, motion.begin(0));
+    const dt = motion.begin(1 / 30), q = motion.rotation('arm', target, dt);
+    const value = motion.scalar('grip', .5, dt, 7);
+    const p = motion.point('hand', new Vector3(1, 1, 1), new Vector3(), dt);
+    for (let i = 0; i < 30; i++) {
+      const paused = motion.begin(1 / 30);
+      assert.equal(paused, 0);
+      assert.ok(q.angleTo(motion.rotation('arm', identity, paused)) < 1e-6);
+      assert.equal(motion.scalar('grip', 1, paused, 7), value);
+      assert.ok(p.distanceTo(motion.point('hand', new Vector3(9, 9, 9), new Vector3(), paused)) < 1e-12);
+    }
+  });
+  test('grip release and hand translation have bounded speed, not frame-based lerps', () => {
+    const motion = new ArmMotion();
+    motion.begin(0); motion.scalar('grip', 0, -1, 7);
+    motion.point('hand', new Vector3(), new Vector3(), -1);
+    let previous = 0, point = new Vector3();
+    for (let i = 1; i <= 120; i++) {
+      const dt = motion.begin(i / 120), value = motion.scalar('grip', 1, dt, 7);
+      const next = motion.point('hand', new Vector3(1, 0, 0), point, dt);
+      assert.ok(Math.abs(value - previous) / dt < 7.001);
+      assert.ok(next.distanceTo(point) / dt < 4.501);
+      previous = value; point = next;
+    }
+    assert.ok(Math.abs(previous - 1) < .001);
+    assert.ok(point.distanceTo(new Vector3(1, 0, 0)) < .001);
+  });
+  test('collision feedback discards momentum into the constraint instead of kicking out next frame', () => {
+    const motion = new ArmMotion();
+    motion.rotation('arm', identity, motion.begin(0));
+    for (let i = 1; i <= 30; i++) {
+      motion.rotation('arm', target, motion.begin(i / 30));
+      motion.accept('arm', identity); // blocked by the contact plane
+    }
+    const released = motion.rotation('arm', target, motion.begin(31 / 30));
+    assert.ok(identity.angleTo(released) < .07, 'stored inward velocity must not be released as a snap');
+  });
+  test('rewinds, large time skips and reset discard stale momentum', () => {
+    const motion = new ArmMotion();
+    motion.rotation('arm', identity, motion.begin(1));
+    motion.rotation('arm', target, motion.begin(1.1));
+    for (const now of [0, 10]) {
+      assert.ok(identity.angleTo(motion.rotation('arm', identity, motion.begin(now))) < 1e-6);
+    }
+    motion.reset();
+    assert.ok(target.angleTo(motion.rotation('arm', target, motion.begin(10))) < 1e-6);
+  });
+  console.log(`\n${passed} arm motion tests passed`);
+} finally { await server.close(); }
