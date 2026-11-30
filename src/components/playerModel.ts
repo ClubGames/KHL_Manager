@@ -155,8 +155,9 @@ const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 /** How far apart a skater's hands are on the shaft (m): no closer, no further, the natural gap (the rig's arms are short:
  *  a hand further down could not get to the shaft with the blade out in front). */
 const GRIP = { near: .16, far: .5, gap: .3 } as const;
-/** The steepest a skater's stick is held in both hands with the blade on the ice (the sine of its rise: ~51°). */
-const STICK_FIT_RISE = .78;
+/** The steepest a skater's stick is held in both hands with the blade on the ice (the sine of its rise: ~51°) — and how
+ *  much steeper with the blade right by his skates, the bottom hand off it otherwise (up to ~73°, the knob kept low). */
+const STICK_FIT_RISE = .78, STICK_CLOSE_RISE = .2;
 /** carrying the puck: the torso bent down to the bottom hand's side (rad), and turned toward the stick (rad, twist) */
 const CARRY_BEND = .45, CARRY_TWIST = -.2;
 /** From the wrist to the middle of the fist round the shaft (m). */
@@ -259,6 +260,11 @@ export class PlayerFigure {
   private lastFit: { at: number; dir: T.Vector3; vel: T.Vector3; top: number; low: number; lowFree: number } | null = null;
   /** how quickly the fit follows (s): slower carrying it and skating, quick in a shot or a move */
   private fitEase = .09;
+  /** a stick stood up steeper when the blade is in by his skates (fitStick): how much, and the knob kept this far under his neck */
+  private fitClose = 0;
+  private fitKnob = .08;
+  /** the bottom hand's natural place below the top one (fitStick): wider in a shot's load, the glove slid down the shaft */
+  private fitGap: number = GRIP.gap;
   /** which way the knob went round his middle last time (fitStick: 1 / −1, 0 none) */
   private knobSide = 0;
   /** which way along the shaft each glove's grip runs (wrap), kept from frame to frame */
@@ -594,7 +600,7 @@ export class PlayerFigure {
     // (where the hands are meant to go on it: the top hand's point, the bottom hand a natural gap below it) — with the
     // knob end up, the top hand no higher than a hand's breadth under his chest (a steep stick: he chokes down it, the
     // knob sticking up past the glove, rather than holding it up by his face; a shot's release the same)
-    const capY = sT.y - .26;
+    const capY = sT.y - .22;
     const capT = (t: number) => (dir.y > .15 && heel.y + dir.y * t > capY ? Math.max(L * .5, (capY - heel.y) / dir.y) : t);
     let tT = capT(topMax);
     const pull = (t: number, sh: T.Vector3, k: number) => {
@@ -604,6 +610,7 @@ export class PlayerFigure {
       dir.copy(q.clone().sub(heel).normalize());
       return q.distanceTo(heel);
     };
+    let riseMax = STICK_FIT_RISE;
     const settle = (from: number) => { for (let pass = from; pass < 4; pass++) {
       // the two hands' points on the shaft within their shoulders' reach — the top hand's (the shaft swung in toward
       // its shoulder, the hand sliding along it), then the bottom hand's a natural gap below (the blade stays where it
@@ -616,11 +623,11 @@ export class PlayerFigure {
       // never stood up straight with the blade on the ice (a wrist shot's drag in by the back skate pulled the knob up
       // past his face): no steeper than STICK_FIT_RISE, the top swung out the way it leans (out to the top hand's side,
       // a little forward, when it stands straight up) — the hands choke down it, or the bottom one lets go
-      if (heel.y < .7 && dir.y > STICK_FIT_RISE) {
+      if (heel.y < .7 && dir.y > riseMax) {
         let hx = dir.x, hz = dir.z; const hl = Math.hypot(hx, hz);
         if (hl < .12) { const w = hl / .12; hx = hx * w + this.hand * .8 * (1 - w); hz = hz * w + .3 * (1 - w); }
-        const n = Math.hypot(hx, hz) || 1, fl = Math.sqrt(1 - STICK_FIT_RISE * STICK_FIT_RISE);
-        dir.set(hx / n * fl, STICK_FIT_RISE, hz / n * fl);
+        const n = Math.hypot(hx, hz) || 1, fl = Math.sqrt(1 - riseMax * riseMax);
+        dir.set(hx / n * fl, riseMax, hz / n * fl);
       }
       // out of the body (the blade's own end of it, by his skates, does not count: it is on the ice beside them): the
       // legs pushed off the way it is already off them; the torso always in front of him — a stick across the body to
@@ -638,7 +645,7 @@ export class PlayerFigure {
             // the side it went last time while it is near the middle (the puck moved across in front of him: the knob
             // does not flip from one hip to the other and back every few frames)
             const to = heel.clone().addScaledVector(dir, n.t).add(by).sub(heel).normalize();
-            if (pass === 3 && heel.y < .7 && to.y > STICK_FIT_RISE + .02) {
+            if (pass === 3 && heel.y < .7 && to.y > riseMax + .02) {
               const now = p.x - q.x, geo = Math.abs(now) > .02 ? Math.sign(now) : (this.knobSide || this.hand);
               const sg = this.knobSide && geo !== this.knobSide && Math.abs(now) < .1 ? this.knobSide : geo;
               sideUsed = sg;
@@ -654,10 +661,6 @@ export class PlayerFigure {
       }
     } };
     let sideUsed = 0;
-    // (started from where it was last frame, mostly: the solve below is a few rounds of pulls and pushes, and from a
-    // fresh start each frame two near-identical frames could end up far apart)
-    { const pf = this.lastFit, nw = this.fitClock; if (pf && nw !== undefined && nw > pf.at && nw - pf.at <= .25) dir.lerp(pf.dir, .6).normalize(); }
-    settle(0);
     // the top hand: as high as it gets (no higher than topMax, no lower than half way down) — and no higher than lets the
     // bottom hand onto the shaft below it (GRIP)
     const place = () => {
@@ -670,33 +673,63 @@ export class PlayerFigure {
     // (not tucked in at his shoulder, the elbow folded flat: down the shaft to a little way off it — unless that takes
     // the bottom hand off the stick)
     const h6 = rt.perp < R * .6 ? Math.sqrt(R * R * .36 - rt.perp * rt.perp) : -1;
-    if (h6 >= 0 && top > rt.pr - h6 && top < rt.pr + h6 && rt.pr - h6 >= floor) top = rt.pr - h6;
+    if (h6 >= 0 && top > rt.pr - h6 && top < rt.pr + h6) top = Math.min(top, Math.max(rt.pr - h6, floor));
     top = Math.max(L * .5, top);
     const lo = top - GRIP.far, hi = top - GRIP.near;
     if (hl >= 0) {
       const a = Math.max(lo, rl.pr - hl), b = Math.min(hi, rl.pr + hl);
-      if (a <= b) return { top, low: Math.max(a, Math.min(b, top - GRIP.gap)), lowFree: 0 };
+      if (a <= b) return { top, low: Math.max(a, Math.min(b, top - this.fitGap)), lowFree: 0 };
     }
     // out of its reach: the nearest it gets, and how far short (the hand lets go of it)
     const low = Math.max(lo, Math.min(hi, rl.pr)), short = heel.clone().addScaledVector(dir, low).distanceTo(sL) - R;
     return { top, low, lowFree: smooth(clamp01(short / .12)) };
     };
-    const first = place();
-    const sided = () => { this.knobSide = sideUsed || (this.knobSide && Math.abs(dir.x) < .2 ? this.knobSide : 0); };
-    if (first.lowFree <= 0) { sided(); return this.easeFit(first, dir, () => place()); }
     // the bottom hand short of it: the shaft swung in to that hand's shoulder too and cleared of the body again —
     // kept if the hand gets onto it then and the top one still does (a wrist shot's drag, a stride's reach)
-    const keep = dir.clone();
-    let best = first, bestDir = keep.clone();
-    for (const k of [.9, .84, .78]) {
-      tT = best.top; pull(best.top - GRIP.gap, sL, k); settle(3);
-      const again = place(), rtA = reach(sT);
-      const clear = caps.every(c => near(.12, topMax + .04, c).d > c[2] + .02);
-      if (again.lowFree < best.lowFree && rtA.perp < R && clear) { best = again; bestDir = dir.clone(); if (best.lowFree <= 0) break; }
+    const solve = () => {
+      settle(0);
+      let best = place(), bestDir = dir.clone();
+      if (best.lowFree <= 0) return best;
+      const retry = () => {
+        for (const k of [.9, .84, .78]) {
+          tT = best.top; pull(best.top - GRIP.gap, sL, k); settle(3);
+          const again = place(), rtA = reach(sT);
+          const clear = caps.every(c => near(.12, topMax + .04, c).d > c[2] + .02);
+          if (again.lowFree < best.lowFree && rtA.perp < R && clear) { best = again; bestDir = dir.clone(); if (best.lowFree <= 0) break; }
+        }
+        dir.copy(bestDir);
+      };
+      retry();
+      // the blade in by his skates (the puck in close, a wrist shot's sweep across in front of them): his shoulders nearly
+      // straight above it, a stick at the usual angle passes well out of the bottom hand's reach — stood up steeper (the
+      // hands out in front of him), the knob still under his chin (`fitKnob` under the neck: carrying it; lower in a shot)
+      const close = this.fitClose * smooth(clamp01((.85 - Math.hypot(heel.x, heel.z)) / .3));
+      if (best.lowFree > 0 && close > 0 && heel.y < .7) {
+        riseMax = Math.max(STICK_FIT_RISE, Math.min(STICK_FIT_RISE + STICK_CLOSE_RISE * close, (caps[1][1].y - this.fitKnob - heel.y) / L));
+        if (riseMax > STICK_FIT_RISE + .005) retry();
+        riseMax = STICK_FIT_RISE;
+      }
+      return best;
+    };
+    // how badly a fit misses: the bottom hand off it, the top one out of its reach
+    const miss = (f: { lowFree: number }) => f.lowFree + 4 * Math.max(0, reach(sT).perp - R * .97);
+    // (started from where it was last frame, mostly: the solve is a few rounds of pulls and pushes, and from a fresh
+    // start each frame two near-identical frames could end up far apart — but not kept in a fit with a hand off the
+    // stick when a fresh start finds one with both on: in a shot's follow-through, the blade up and still, the shaft
+    // stayed stood up with both gloves off it for as long as he held it)
+    const dir0 = dir.clone(), tT0 = tT, pf = this.lastFit, nw = this.fitClock;
+    const warm = !!pf && nw !== undefined && nw > pf.at && nw - pf.at <= .25;
+    if (warm) dir.lerp(pf!.dir, .6).normalize();
+    let fit = solve();
+    if (warm && miss(fit) > .05) {
+      const wDir = dir.clone(), wSide = sideUsed, wMiss = miss(fit);
+      dir.copy(dir0); tT = tT0; sideUsed = 0;
+      const cold = solve();
+      if (miss(cold) < wMiss - .15) fit = cold; else { dir.copy(wDir); sideUsed = wSide; }
     }
-    dir.copy(bestDir);
+    const sided = () => { this.knobSide = sideUsed || (this.knobSide && Math.abs(dir.x) < .2 ? this.knobSide : 0); };
     sided();
-    return this.easeFit(best, dir, () => place());
+    return this.easeFit(fit, dir, () => place());
   }
   /**
    * Frame to frame, the stick moves as a stick does: the fit eased toward this frame's from the last one (carrying it
@@ -1256,13 +1289,15 @@ export class PlayerFigure {
     if (load > 0) {
       let wind: T.Vector3, windTop: T.Vector3;
       if (kind === 'slap') { wind = vec(-.65, 1.75, -.6); windTop = vec(.12, 1.0, .3); } // full backswing: blade high above and behind the shoulder
-      else if (back) { wind = vec(.32, .04, carry.z - .5); windTop = vec(-.12, 1.0, .2); } // puck pulled to the backhand side
+      else if (back) { wind = vec(Math.max(carry.x + .12, .6), .04, Math.max(.55, carry.z - .25)); windTop = vec(-.12, 1.0, .2); } // puck pulled back wide on the backhand side (not in under his skates: the shaft flipped over forward)
       else if (kind === 'pass') { wind = vec(carry.x - .08, .02, carry.z - .32); windTop = vec(carryTop.x, carryTop.y, carryTop.z - .05); }
       else if (kind === 'saucer') { wind = vec(carry.x - .12, .03, carry.z - .4); windTop = vec(carryTop.x + .04, carryTop.y - .04, carryTop.z - .08); } // the blade cupped under the puck
       else if (kind === 'tip') { wind = vec(carry.x + .05, .12, carry.z + .05); windTop = vec(carryTop.x, carryTop.y + .02, carryTop.z); }
       else {
         // With the puck on the blade the windup is a short drag behind it, blade low (wrist/snap); without, a full backswing.
-        wind = mixV(vec(-.82, .3 + (kind === 'snap' ? .2 : 0), -.15), vec(carry.x - .12, .04, carry.z - .5), smooth(reachW));
+        // (drawn back wide on the forehand side, not straight in by the back skate from a puck in the middle: the shaft
+        // came in under the bottom shoulder, out of that hand's reach)
+        wind = mixV(vec(-.82, .3 + (kind === 'snap' ? .2 : 0), -.15), vec(Math.min(carry.x - .12, -.72), .04, Math.max(.25, carry.z - .5)), smooth(reachW));
         windTop = mixV(carryTop, vec(.12, 1.12, .02), 1 - .5 * smooth(reachW));
       }
       heel = mixV(carry, wind, load); top = mixV(carryTop, windTop, load);
@@ -1294,7 +1329,7 @@ export class PlayerFigure {
     // the shaft loads as the blade digs in behind the puck (a slap shot most), springs back through the release
     const flexK = kind === 'slap' ? .1 : kind === 'snap' ? .075 : kind === 'wrist' ? .06 : kind === 'backhand' ? .04 : .02;
     this.flex = s < -.45 || s > .25 ? 0 : flexK * Math.sin(Math.PI * clamp01((s + .45) / .7));
-    if (!noStick) { this.fitClock = opts.now; this.fitEase = shot !== undefined || mv ? .03 : .09; this.grip(heel, top, vec(1, -.6, -.6), vec(-1, -.8, -.3)); }
+    if (!noStick) { this.fitClock = opts.now; this.fitEase = shot !== undefined || mv ? .03 : .09; this.fitClose = mv ? 0 : shot !== undefined ? 1 : carryK; this.fitKnob = shot !== undefined ? .14 : .08; this.fitGap = GRIP.gap + (kind === 'slap' ? .15 : kind === 'wrist' || kind === 'snap' ? .1 : kind === 'backhand' ? .06 : 0) * Math.max(load, follow * .5); this.grip(heel, top, vec(1, -.6, -.6), vec(-1, -.8, -.3)); }
     else {
       // no stick: the gloves at his sides, fists up when he cheers; a Cup at the chest (.5) and high overhead (1)
       const c = smooth(cheer), hold = smooth(clamp01(trophy * 2)), high = smooth(clamp01((trophy - .5) * 2));
