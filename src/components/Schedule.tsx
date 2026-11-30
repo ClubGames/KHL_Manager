@@ -38,6 +38,8 @@ const EVENT_BADGE: Record<SeasonEvent['type'], { label: string; cls: string }> =
   custom: { label: 'Событие', cls: 'bg-accent/80 text-white' },
 };
 
+const EVENT_DOT: Record<SeasonEvent['type'], string> = { break: 'bg-ice', allstar: 'bg-gold', deadline: 'bg-red', freeze: 'bg-gold/60', custom: 'bg-accent' };
+
 function scoreTag(g: Game) {
   const r = g.result;
   if (!r) return '';
@@ -520,8 +522,10 @@ export function Schedule({ onPlay }: { onPlay: (g: Game) => void }) {
                 const isWinterOpen = freeze !== null && dayIdx === freeze[1];
                 const dayEvents = dayIdx === null ? [] : eventsOnDay(shownEvents, dayIdx);
                 const pauseEvent = dayEvents.find((e) => e.type === 'break' || e.type === 'allstar');
-                // one-day marks drawn on the cell (pauses only label empty days; the deadline has its own badge)
-                const markEvents = dayEvents.filter((e) => e.type === 'custom' || (e.type === 'allstar' && e.day === dayIdx));
+                // every date of the league's calendar marked on its days (a pause on each of its days, the All-Star week the
+                // same) — alongside the game's own trade milestones, which give way where the mod names the same thing
+                const markEvents = dayEvents.filter((e) => e.type !== 'deadline' || e.day === dayIdx);
+                const modDeadline = markEvents.some((e) => e.type === 'deadline'), modFreeze = markEvents.some((e) => e.type === 'freeze');
                 const dateCls = cn('font-display text-xs sm:text-sm font-bold tabular-nums leading-none', isToday ? 'text-accent' : weekend ? 'text-gold' : 'text-ice');
 
                 return (
@@ -588,17 +592,23 @@ export function Schedule({ onPlay }: { onPlay: (g: Game) => void }) {
                       </div>
                     )}
 
+                    {/* the league's dates on a phone (no room for the marks): a dot each, under the date */}
+                    {markEvents.length > 0 && (
+                      <div className="sm:hidden absolute left-1 top-4 flex gap-0.5" data-calendar-dots>
+                        {markEvents.map((e) => <span key={e.index} title={e.title} className={cn('w-1.5 h-1.5 rounded-full', EVENT_DOT[e.type])} />)}
+                      </div>
+                    )}
                     {/* Trade window milestones */}
                     {(isDeadline || inFreeze || isWinterOpen || markEvents.length > 0) && (
                       <div className={cn('hidden sm:block absolute left-1 right-1 top-5 space-y-0.5')}>
                         {markEvents.map((e) => (
-                          <span key={e.index} data-calendar-mark={e.type} title={e.note ?? e.title} className={cn('block text-[9px] font-bold uppercase px-1 py-0.5 rounded leading-[1.15] break-words line-clamp-2', EVENT_BADGE[e.type].cls)}>
+                          <span key={e.index} lang="ru" data-calendar-mark={e.type} title={e.note ?? e.title} className={cn('block text-[9px] font-bold uppercase tracking-tight px-1 py-0.5 rounded leading-[1.15] hyphens-auto break-words line-clamp-3', EVENT_BADGE[e.type].cls)}>
                             {e.title}
                           </span>
                         ))}
-                        {isDeadline && <span className="block text-[9px] font-bold uppercase px-1 py-0.5 rounded bg-red/80 text-white truncate">Дедлайн {LG()}</span>}
+                        {isDeadline && !modDeadline && <span className="block text-[9px] font-bold uppercase px-1 py-0.5 rounded bg-red/80 text-white truncate">Дедлайн {LG()}</span>}
                         {isWinterOpen && <span className="block text-[9px] font-bold uppercase px-1 py-0.5 rounded bg-good/80 text-white truncate">Зимнее окно</span>}
-                        {inFreeze && !isDeadline && <span className="block text-[9px] uppercase px-1 py-0.5 rounded bg-gold/25 text-gold truncate">Мораторий</span>}
+                        {inFreeze && !isDeadline && !modFreeze && <span className="block text-[9px] uppercase px-1 py-0.5 rounded bg-gold/25 text-gold truncate">Мораторий</span>}
                       </div>
                     )}
                   </div>
