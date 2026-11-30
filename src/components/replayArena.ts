@@ -4,6 +4,7 @@ import type { Team } from '../types';
 import { FACEOFF_SPOTS, RINK, glassTop as glassTopAt, inBenchFront } from '../game/rinkGeometry';
 import { getClubLogoSources } from '../game/clubColors';
 import { LG } from '../brand';
+import { ARENA_ADS, paintArenaAd, type ArenaAd } from './arenaAds';
 import { buildBenches, type BenchCoach, type BenchDoor, type BenchKit } from './arenaBenches';
 
 const _ray = new T.Ray(), _pt = new T.Vector3(), _frustum = new T.Frustum(), _pv = new T.Matrix4(), _origin = new T.Vector3();
@@ -135,6 +136,13 @@ function paintIce(ctx: CanvasRenderingContext2D, w: number, h: number, logo?: HT
   } else {
     ctx.fillStyle = '#9fb6c4'; ctx.font = `bold ${X(2.2)}px Oswald, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(LG(), w / 2, h / 2);
   }
+  // the author's channels painted under the ice in the four corners of the neutral zone (between the blue line and the
+  // centre circle, clear of the faceoff spots), upright for the main camera; Telegram and YouTube crosswise
+  for (const [cxm, czm, k] of [[26.5, 4.4, 0], [33.5, 4.4, 1], [26.5, RINK.width - 4.4, 1], [33.5, RINK.width - 4.4, 0]] as const) {
+    ctx.globalAlpha = .82;
+    paintArenaAd(ctx, ARENA_ADS[k], X(cxm - 3.2), Y(czm - 1), X(6.4), Y(2), 'ice');
+    ctx.globalAlpha = 1;
+  }
   for (const x of [RINK.goalLine, RINK.length - RINK.goalLine]) line(x, RINK.lineWidth, RED);
   for (const x of [RINK.blueLine, RINK.length - RINK.blueLine]) line(x, RINK.blueWidth, BLUE);
   line(HALF_L, RINK.redWidth, RED);
@@ -174,13 +182,17 @@ function paintBoards(ctx: CanvasRenderingContext2D, w: number, h: number, home: 
   ctx.fillStyle = '#f6f8fa'; ctx.fillRect(0, 0, w, h);
   ctx.fillStyle = '#e8b52f'; ctx.fillRect(0, h * .83, w, h * .17);
   ctx.fillStyle = '#16304d'; ctx.fillRect(0, 0, w, h * .07);
-  const panels = [[LG(), '#c8243a'], [home.name, home.primaryColor], ['ХОККЕЙ', '#1d58a8'], [away.name, away.primaryColor]];
-  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  panels.forEach(([text, color], i) => {
-    const x0 = (i / panels.length) * w;
-    ctx.fillStyle = i % 2 ? '#ffffff' : '#eef3f7'; ctx.fillRect(x0 + 4 * (w / 1536), h * .12, w / panels.length - 8 * (w / 1536), h * .66);
+  // the league, the two clubs and the author's channels (arenaAds) — 2.4 m each
+  const panels: ([string, string] | ArenaAd)[] = [[LG(), '#c8243a'], [home.name, home.primaryColor], ARENA_ADS[0], [away.name, away.primaryColor], ARENA_ADS[1]];
+  const pw = w / panels.length, gap = 4 * (w / 1536);
+  panels.forEach((panel, i) => {
+    const x0 = i * pw;
+    if (!Array.isArray(panel)) { paintArenaAd(ctx, panel, x0 + gap, h * .12, pw - 2 * gap, h * .66, 'board'); return; }
+    const [text, color] = panel;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = i % 2 ? '#ffffff' : '#eef3f7'; ctx.fillRect(x0 + gap, h * .12, pw - 2 * gap, h * .66);
     ctx.fillStyle = color; ctx.font = `bold ${Math.round(h * .38)}px Oswald, sans-serif`;
-    ctx.fillText(text.toUpperCase(), x0 + w / panels.length / 2, h * .46, w / panels.length - 24);
+    ctx.fillText(text.toUpperCase(), x0 + pw / 2, h * .46, pw - 24);
   });
 }
 
