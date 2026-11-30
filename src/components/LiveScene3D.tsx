@@ -847,7 +847,7 @@ export function LiveScene3D(props: Props) {
                 const v = smooth01(ms / vt.walk * .85 + .15 * (ms / vt.walk));
                 x = tr.fx + (vt.x - tr.fx) * v; z = tr.fz + (bz - tr.fz) * v; head = Math.atan2(-(bz - tr.fz), vt.x - tr.fx);
                 a.group.position.set(x, y, z); a.group.rotation.set(0, angleLerp(head, Math.PI / 2, smooth01((ms / vt.walk - .6) / .4)), 0);
-                if (a.figure) { a.phase += realDt * 6; a.group.updateMatrixWorld(true); a.figure.skate(a.phase, .7 * (1 - ms / vt.walk), undefined, 0, { bank: 0 }); a.figure.castShadows(true); }
+                if (a.figure) { a.phase += realDt * 6; a.group.updateMatrixWorld(true); a.figure.skate(a.phase, .7 * (1 - ms / vt.walk), undefined, 0, { bank: 0, now: now / 1000 }); a.figure.castShadows(true); }
               } else if (ms < vt.walk + vt.jump) {
                 // over them, facing the bench
                 a.group.position.set(vt.x, 0, -HW3); a.group.rotation.set(0, Math.PI / 2, 0);
@@ -859,7 +859,7 @@ export function LiveScene3D(props: Props) {
                 x = vt.x + (st.x - vt.x) * v; z = sz + (st.z - sz) * v; y = BENCH.floor;
                 head = angleLerp(Math.abs(st.x - vt.x) > .3 ? Math.atan2(0, st.x - vt.x) : Math.PI / 2, st.heading, v * v);
                 a.group.position.set(x, y, z); a.group.rotation.set(0, head, 0);
-                if (a.figure) { a.phase += realDt * 7; a.group.updateMatrixWorld(true); a.figure.skate(a.phase, .3, undefined, 0, { walk: 1 }); }
+                if (a.figure) { a.phase += realDt * 7; a.group.updateMatrixWorld(true); a.figure.skate(a.phase, .3, undefined, 0, { walk: 1, now: now / 1000 }); }
               }
               a.sitAt = undefined;
               return;
@@ -876,7 +876,7 @@ export function LiveScene3D(props: Props) {
               if (u < split) { const v = smooth01(u / split * .85 + .15 * (u / split)); x = tr.fx + (door.x - tr.fx) * v; z = tr.fz + (door.z - tr.fz) * v; head = Math.atan2(-(door.z - tr.fz), door.x - tr.fx); }
               else { const v = smooth01((u - split) / (1 - split)); x = door.x + (target.x - door.x) * v; z = door.z + (target.z - door.z) * v; y = (tr.hop ? Math.sin(Math.PI * v) * .95 : 0) + (seat?.y ?? 0) * v; head = angleLerp(Math.atan2(-(target.z - door.z), target.x - door.x), seat?.heading ?? 0, v * v); }
               a.group.visible = true; a.group.position.set(x, y, z); a.group.rotation.set(0, head, 0);
-              if (a.figure) { a.phase += realDt * 6; a.group.updateMatrixWorld(true); a.figure.skate(a.phase, u < split ? .8 : .3, undefined, 0, { bank: 0 }); a.figure.castShadows(true); }
+              if (a.figure) { a.phase += realDt * 6; a.group.updateMatrixWorld(true); a.figure.skate(a.phase, u < split ? .8 : .3, undefined, 0, { bank: 0, now: now / 1000 }); a.figure.castShadows(true); }
               a.sitAt = undefined;
               return;
             }
@@ -919,7 +919,7 @@ export function LiveScene3D(props: Props) {
               if (ms < vt.walk) {
                 const v = smooth01(ms / vt.walk), tz = -HW3 - .45;
                 a.group.position.set(tr.fx + (vt.x - tr.fx) * v, BENCH.floor, tr.fz + (tz - tr.fz) * v); a.group.rotation.set(0, -Math.PI / 2, 0);
-                if (a.figure) { a.phase += realDt * 7; a.group.updateMatrixWorld(true); a.figure.skate(a.phase, .3, undefined, 0, { walk: 1 }); a.figure.castShadows(true); }
+                if (a.figure) { a.phase += realDt * 7; a.group.updateMatrixWorld(true); a.figure.skate(a.phase, .3, undefined, 0, { walk: 1, now: now / 1000 }); a.figure.castShadows(true); }
               } else {
                 a.group.position.set(vt.x, 0, -HW3); a.group.rotation.set(0, -Math.PI / 2, 0);
                 if (a.figure) { a.group.updateMatrixWorld(true); a.figure.vault((ms - vt.walk) / vt.jump, { lead: vt.lead, from: BENCH.floor, to: 0 }); a.figure.castShadows(true); }
@@ -953,7 +953,7 @@ export function LiveScene3D(props: Props) {
             a.phase += bp.speed * realDt / STRIDE * Math.PI * 2; a.heading = bp.heading; a.lx = bp.x; a.lz = bp.z;
             if (!a.figure) continue;
             a.group.updateMatrixWorld(true);
-            a.figure.skate(a.phase, .42, undefined, .2 * (1 - bp.bump), { bump: bp.bump, t: now / 1000 });
+            a.figure.skate(a.phase, .42, undefined, .2 * (1 - bp.bump), { bump: bp.bump, t: now / 1000, now: now / 1000 });
             continue;
           }
           a.group.position.set(w.x, lift, w.z);

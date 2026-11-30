@@ -13,6 +13,7 @@ import type { FallKind, FallState } from './fallMotion';
 import { NO_GAIT, type Gait, type SkateStyle } from './skateGait';
 import { BLADE, bakeColors, bladeGeometry, shaftGeometry, stickLook } from './stickModel';
 import { armBend, segmentGap } from './limbClearance';
+import { ArmMotion } from './armMotion';
 
 /**
  * Rigged 3D hockey players for the goal replay. One skinned template is loaded once and cloned per
@@ -303,6 +304,8 @@ export class PlayerFigure {
   private armLen = .56;
   /** Upright stick work only: falls, goalies and fights have their own contact constraints. */
   private armClearance = false;
+  private armMotion = new ArmMotion();
+  private presentedElbow: Partial<Record<'L' | 'R', T.Vector3>> = {};
   /** this frame's requests for the hands off the stick (want → resolveArms) */
   private armReq: { sd: 'L' | 'R'; prio: number; at: T.Vector3; pole: T.Vector3; w: number }[] = [];
   /** each hand's eased offset from its grip (character space) while something has it off the stick, and when */
@@ -545,7 +548,7 @@ export class PlayerFigure {
   }
 
   /** Places the stick (heel on/near the ice, shaft towards `top`) and returns the two grip points. */
-  private stick(heel: T.Vector3, top: T.Vector3, toeSign = 1, xSign = toeSign, solve = false) {
+  private stick(heel: T.Vector3, top: T.Vector3, toeSign = 1, xSign = toeSign, solve = false, presented = false) {
     // the blade never into the ice (a man down: his own frame is tipped over, his own 'down' is not the ice's)
     const tipped = !this.kit.goalie && !this.kit.official && _up.set(0, 1, 0).applyQuaternion(this.root.getWorldQuaternion(_pq)).y < .97;
     if (tipped) {
@@ -564,7 +567,7 @@ export class PlayerFigure {
     // by his hip (toward the top hand's side — out to the side, not back behind him: the knob back by his hip put the
     // shaft through his body and between his legs), the stick angled across him, and both hands slide down the shaft
     // (he chokes up on it, the knob sticking out past the top hand)
-    if (!this.kit.goalie && !this.kit.official && heel.y < .3 && dir.y > STICK_MAX_RISE) {
+    if (!presented && !this.kit.goalie && !this.kit.official && heel.y < .3 && dir.y > STICK_MAX_RISE) {
       const u = clamp01((dir.y - STICK_MAX_RISE) / .15), hx = dir.x, hz = dir.z, hl = Math.hypot(hx, hz);
       const sx = this.hand * .92, sz = -.38;
       let nx = (hl > 1e-4 ? hx / hl : sx) * (1 - u) + sx * u, nz = (hl > 1e-4 ? hz / hl : sz) * (1 - u) + sz * u;
@@ -1197,10 +1200,15 @@ export class PlayerFigure {
    * Everything is solved for a right shot and mirrored for a left one.
    */
   skate(phase: number, amp: number, shot?: number, cheer = 0, opts: { bank?: number; reach?: T.Vector3 | null; reachWeight?: number; kind?: ReleaseKind; deke?: number; check?: number; poke?: number; move?: LiveMove; moveT?: number; stagger?: number; down?: number; shake?: number; pump?: number; kneel?: number; bump?: number; t?: number; stance?: LiveStance; stanceT?: number; handle?: number; now?: number; walk?: number; slump?: number; noStick?: boolean; trophy?: number; pitch?: number; pitchLift?: number; gait?: Gait; style?: SkateStyle; jolt?: { x: number; z: number; k: number } | null; threat?: T.Vector3 | null; tight?: number; fallReach?: number; fall?: FallState & { kind: FallKind; side: 1 | -1 }; fight?: FightPose & { foe: T.Vector3 | null; righty: boolean }; idle?: number; look?: number; tap?: number; still?: number; seed?: number } = {}) {
+    const smoothArms = !this.kit.goalie && !this.kit.official && !opts.noStick && !(opts.trophy && opts.trophy > 0)
+      && opts.move !== 'fight' && !opts.fall && (opts.down ?? 0) < .05;
+    // Do not even regenerate targets while paused: that mutates warm-start / wrist
+    // state and can make the first frame after unpausing differ from uninterrupted play.
+    if (smoothArms && this.armMotion.isPaused(opts.now)) return;
     this.reset();
     this.handClock = opts.now;
     const slump = smooth(clamp01(opts.slump ?? 0)), trophy = clamp01(opts.trophy ?? 0), noStick = !!opts.noStick || trophy > 0;
-    this.armClearance = !this.kit.goalie && !this.kit.official && !noStick && opts.move !== 'fight' && !opts.fall && (opts.down ?? 0) < .05;
+    this.armClearance = smoothArms;
     this.props(!noStick);
     const m = this.hand, kind = opts.kind ?? 'wrist';
     // walking on the skates (off the ice: out of the tunnel, over the bench floor): upright, a step with each foot
@@ -1697,8 +1705,169 @@ export class PlayerFigure {
       }
     }
     this.resolveArms(opts.now);
+    if (this.armClearance) this.presentArms(opts.now); else this.armMotion.reset();
     if (fp && fgt > 0) this.fightArms(fp, fgt, crouch, now);
     this.fists();
+  }
+
+  /** Pose builders produce targets. A single temporal pass owns the displayed arms and
+   * rigid stick; collision-search branches must never be written straight to the skin. */
+  private presentArms(now?: number) {
+    this.root.updateWorldMatrix(true, true);
+    const inv = this.root.getWorldQuaternion(new T.Quaternion()).invert();
+    const topSd = this.topSd, lowSd = this.lowSd;
+    const palm = (sd: 'L' | 'R') => this.root.worldToLocal(this.gloveGrp[sd]!.children[0].getWorldPosition(new T.Vector3()));
+    const topRaw = palm(topSd), lowRaw = palm(lowSd);
+    const heel = this.root.worldToLocal(new T.Vector3(0, -.5, 0).applyMatrix4(this.shaft.matrixWorld));
+    const end = this.root.worldToLocal(new T.Vector3(0, .5, 0).applyMatrix4(this.shaft.matrixWorld));
+    const dir = end.clone().sub(heel).normalize();
+    const distance = (p: T.Vector3) => segmentGap(p, p, heel, end).distance;
+    const holdingTarget = 1 - smooth(clamp01((distance(lowRaw) - .06) / .12));
+    const topT = T.MathUtils.clamp(topRaw.clone().sub(heel).dot(dir), .4, this.stickLength * .97);
+    const dt = this.armMotion.begin(now);
+    if (dt < 0) this.presentedElbow = {};
+    // Filter absolute character-space joint orientations before applying the hierarchy.
+    const targets = new Map<string, T.Quaternion>();
+    for (const sd of ['L', 'R']) for (const part of ['Shoulder', 'UpperArm', 'LowerArm', 'Hand']) {
+      const key = part + sd;
+      targets.set(key, inv.clone().multiply(this.bones[key].getWorldQuaternion(new T.Quaternion())));
+    }
+    for (const sd of ['L', 'R']) for (const part of ['Shoulder', 'UpperArm', 'LowerArm', 'Hand']) {
+      const key = part + sd, bone = this.bones[key];
+      const q = this.armMotion.rotation(key, targets.get(key)!, dt, part === 'Hand');
+      const world = this.root.getWorldQuaternion(new T.Quaternion()).multiply(q);
+      bone.quaternion.copy(bone.parent!.getWorldQuaternion(new T.Quaternion()).invert().multiply(world));
+      bone.updateMatrixWorld(true);
+    }
+    // Resolve only the residual contact of the filtered limb. Preserve the displayed
+    // wrist orientation; never run the old wrist-target/grid search after filtering.
+    const P = (n: string) => this.root.worldToLocal(this.bones[n].getWorldPosition(new T.Vector3()));
+    const chest = P('Chest'), caps: [T.Vector3, T.Vector3, number][] = [[P('Hips'), chest, .17], [chest, P('Neck'), .15]];
+    const apply = (sd: 'L' | 'R', target: T.Vector3, pole: T.Vector3) => {
+      const hand = this.bones['Hand' + sd], handQ = hand.getWorldQuaternion(new T.Quaternion());
+      solveLimb(this.bones['UpperArm' + sd], this.bones['LowerArm' + sd], hand, this.world(target), this.dirWorld(pole), undefined, 0, this.fold[sd]);
+      hand.quaternion.copy(hand.parent!.getWorldQuaternion(new T.Quaternion()).invert().multiply(handQ));
+      hand.updateMatrixWorld(true);
+      // Feed constrained output back into the spring. Otherwise each frame would
+      // pull toward an unsafe point and then undo that motion in the contact solve.
+      for (const part of ['UpperArm', 'LowerArm', 'Hand']) {
+        const key = part + sd;
+        this.armMotion.accept(key, inv.clone().multiply(this.bones[key].getWorldQuaternion(new T.Quaternion())));
+      }
+    };
+    for (const sd of ['L', 'R'] as const) {
+      const shoulder = P('UpperArm' + sd), elbow = P('LowerArm' + sd), wrist = P('Hand' + sd);
+      const palmOffset = palm(sd).sub(wrist);
+      for (let i = 0; i < 3; i++) for (const [a, b, radius] of caps) {
+        const n = segmentGap(wrist, wrist, a, b);
+        if (n.distance < radius + .055) {
+          const q = wrist.clone().sub(n.push);
+          wrist.z = q.z + Math.sqrt(Math.max(0, (radius + .057) ** 2 - (wrist.x - q.x) ** 2 - (wrist.y - q.y) ** 2));
+        }
+      }
+      for (let i = 0; i < 3; i++) for (const [a, b, radius] of caps) {
+        const p = wrist.clone().add(palmOffset), n = segmentGap(p, p, a, b);
+        if (n.distance < radius + .05) {
+          const q = p.clone().sub(n.push);
+          const front = q.z + Math.sqrt(Math.max(0, (radius + .052) ** 2 - (p.x - q.x) ** 2 - (p.y - q.y) ** 2));
+          wrist.z += front - p.z;
+        }
+      }
+      const axis = wrist.clone().sub(shoulder).normalize(), pole = elbow.clone().sub(shoulder);
+      pole.addScaledVector(axis, -pole.dot(axis));
+      const bend = armBend(shoulder, wrist, shoulder.distanceTo(elbow), elbow.distanceTo(P('Hand' + sd)), pole, caps, this.presentedElbow[sd], 32, dt > 0 ? 12 * dt : Math.PI);
+      apply(sd, wrist, bend.pole);
+    }
+    const stickCaps = caps.slice();
+    for (const sd of ['L', 'R']) {
+      const knee = P('LowerLeg' + sd);
+      stickCaps.push([P('UpperLeg' + sd), knee, .095], [knee, P('Foot' + sd), .07]);
+    }
+    const top = palm(topSd);
+    let direction = dir.clone();
+    const holding = this.armMotion.scalar('holding', holdingTarget, dt, 7);
+    let t = this.armMotion.scalar('choke', topT, dt, 1.6);
+    // Anticipate contact in the spring's TARGET, with a generous soft buffer. The
+    // hard constraint below is a last guard, not the driver of the animation.
+    for (let i = 0; i < 6; i++) for (const [a, b, radius] of stickCaps) {
+      const base = top.clone().addScaledVector(direction, -t), end = base.clone().addScaledVector(direction, this.stickLength);
+      const n = segmentGap(base, end, a, b), need = radius + .1 - n.distance;
+      const lever = n.s * this.stickLength - t;
+      if (need <= 0 || Math.abs(lever) < .06) continue;
+      if (n.push.lengthSq() < 1e-8) n.push.set(0, 0, 1);
+      direction.multiplyScalar(Math.abs(lever)).addScaledVector(n.push.normalize(), (need + .002) * Math.sign(lever)).normalize();
+    }
+    direction = this.armMotion.stick(direction, dt);
+    if (direction.y > .01) t = Math.min(t, Math.max(.1, top.y / direction.y));
+    // Give the grip a little space before rotating the entire 1.48 m lever. A
+    // fixed wrist pivot can amplify a centimetre of torso contact into a huge tip jerk.
+    for (let pass = 0; pass < 3; pass++) {
+      const shift = new T.Vector3();
+      for (const [a, b, radius] of stickCaps) {
+        const base = top.clone().addScaledVector(direction, -t).add(shift), end = base.clone().addScaledVector(direction, this.stickLength);
+        const n = segmentGap(base, end, a, b), need = radius + .035 - n.distance;
+        if (need <= 0) continue;
+        if (n.push.lengthSq() < 1e-8) n.push.set(0, 0, 1);
+        shift.addScaledVector(n.push.normalize(), need + .002);
+      }
+      if (shift.lengthSq() < 1e-8) break;
+      for (const sd of ['L', 'R'] as const) {
+        if (sd === lowSd && holding < .5) continue;
+        const shoulder = P('UpperArm' + sd), elbow = P('LowerArm' + sd), wrist = P('Hand' + sd);
+        const target = wrist.clone().add(shift), pole = elbow.clone().sub(shoulder);
+        const bend = armBend(shoulder, target, shoulder.distanceTo(elbow), elbow.distanceTo(wrist), pole, caps, this.presentedElbow[sd], 32, dt > 0 ? 12 * dt : Math.PI);
+        if (bend.depth > .025) continue;
+        apply(sd, target, bend.pole);
+      }
+      top.copy(palm(topSd));
+    }
+    // Final residual guard, normally inactive after the soft steering / grip clearance.
+    for (let i = 0; i < 16; i++) for (const [a, b, radius] of stickCaps) {
+      if (direction.y > .01) t = Math.min(t, Math.max(.1, top.y / direction.y));
+      const base = top.clone().addScaledVector(direction, -t), end = base.clone().addScaledVector(direction, this.stickLength);
+      const n = segmentGap(base, end, a, b), need = radius + .025 - n.distance;
+      if (need <= 0) continue;
+      const lever = n.s * this.stickLength - t;
+      if (Math.abs(lever) < .02) continue;
+      const push = n.push;
+      if (push.lengthSq() < 1e-8) push.set(0, 0, 1);
+      const point = top.clone().addScaledVector(direction, lever).addScaledVector(push.normalize(), need + .002);
+      direction.copy(point.sub(top).multiplyScalar(Math.sign(lever)).normalize());
+    }
+    if (direction.y > .01) t = Math.min(t, Math.max(.1, top.y / direction.y));
+    const base = top.clone().addScaledVector(direction, -t);
+    // Keep the stick rigid, and on the top palm, rather than independently smoothing
+    // gloves and prop (which makes both gloves swim along/off the shaft).
+    // The lower hand is a sliding IK contact on the SAME displayed shaft. It is
+    // not independently chased toward last frame's target stick.
+    if (holding > .01) {
+      const sh = P('UpperArm' + lowSd), elbow = P('LowerArm' + lowSd), wrist = P('Hand' + lowSd), palmNow = palm(lowSd);
+      // Slide along the shaft to stay inside the lower arm's reachable sphere.
+      // Projecting only the old palm can ask IK for an unreachable cross-body grip.
+      const centre = sh.clone().add(palmNow).sub(wrist), shoulderT = centre.clone().sub(base).dot(direction);
+      const shoulderAxis = base.clone().addScaledVector(direction, shoulderT);
+      const radial = Math.sqrt(Math.max(0, (this.armLen * .96) ** 2 - centre.distanceToSquared(shoulderAxis)));
+      const minT = Math.max(0, t - GRIP.far, shoulderT - radial), maxT = Math.min(t - GRIP.near, shoulderT + radial);
+      const gripT = minT <= maxT
+        ? T.MathUtils.clamp(palmNow.clone().sub(base).dot(direction), minT, maxT)
+        : T.MathUtils.clamp(shoulderT, Math.max(0, t - GRIP.far), Math.max(0, t - GRIP.near));
+      const contact = base.clone().addScaledVector(direction, gripT);
+      const command = wrist.clone().add(contact.sub(palmNow).multiplyScalar(holding));
+      const target = this.armMotion.point('lower-contact', command, wrist, dt);
+      const bend = armBend(sh, target, sh.distanceTo(elbow), elbow.distanceTo(wrist), elbow.clone().sub(sh), caps, this.presentedElbow[lowSd], 32, dt > 0 ? 12 * dt : Math.PI);
+      if (bend.depth < .025 && sh.distanceTo(target) < this.armLen * 1.02) {
+        apply(lowSd, target, bend.pole);
+      }
+    }
+    for (const sd of ['L', 'R'] as const) {
+      const s = P('UpperArm' + sd), axis = P('Hand' + sd).sub(s).normalize(), n = P('LowerArm' + sd).sub(s);
+      n.addScaledVector(axis, -n.dot(axis));
+      if (n.lengthSq() > .0001) this.presentedElbow[sd] = n.normalize();
+    }
+    this.armMotion.acceptPoint('lower-contact', P('Hand' + lowSd));
+    this.armMotion.acceptScalar('choke', t);
+    this.armMotion.acceptStick(direction);
+    this.stick(base, base.clone().add(direction), 1, this.hand, false, true);
   }
 
   /**
