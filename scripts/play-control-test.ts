@@ -349,8 +349,9 @@ test('skating backwards: back first (not side-on); the manager\'s defender backs
 test('difficulty changes only the opponents: a star AI attacks far more than a rookie AI', () => {
   // (goals in four periods are a few each, too few to rank two levels; shots on goal are dozens: the danger itself)
   let rookieGoals = 0, starGoals = 0, rookieShots = 0, starShots = 0;
-  // (eight periods: over 32 the star AI takes ~1.35× the rookie's shots, four-period samples swung from 1.1 to 1.6)
-  for (let g = 0; g < 8; g++) {
+  // (sixteen periods: over 32 the star AI takes ~1.35× the rookie's shots — four-period samples swung from 1.1 to 1.6,
+  // and eight-period ones from 0.95 to 2.0 whenever anything else in the game changed)
+  for (let g = 0; g < 16; g++) {
     for (const d of ['rookie', 'star'] as const) {
       const k = make(70 + g, { userSide: 0, difficulty: d });
       run(k, () => NO_PAD, undefined, 1300);

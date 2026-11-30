@@ -375,7 +375,7 @@ export function ReplayScene(props: Props) {
           }
         });
         for (const { figure, args: [phase, amp, shot, cheer, bank, reach, w], kind, deke: dk, gait, style } of poses) {
-          figure.skate(phase, amp, shot, cheer, { bank, reach, reachWeight: w >= carrierW - 1e-6 ? w : w * .35, kind, deke: dk, gait, style });
+          figure.skate(phase, amp, shot, cheer, { bank, reach, reachWeight: w >= carrierW - 1e-6 ? w : w * .35, kind, deke: dk, gait, style, now: time * clip.duration });
         }
         const attr = trailGeometry.getAttribute('position');
         for (let i = 0; i < 18; i++) { const v = toWorld(samplePath(clip.puck, Math.max(0, time - i * .0025))); attr.setXYZ(i, v.x, v.y + PUCK_H, v.z); } attr.needsUpdate = true;

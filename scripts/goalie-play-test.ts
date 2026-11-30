@@ -167,8 +167,11 @@ test('the freezes: the glove, covered, pressed to his chest, lying on it — eac
 });
 
 test('whole periods: the goalies go out for pucks behind the net, jump out, stay out of the box', () => {
-  let fetch = 0, jumps = 0, gpens = 0, maxOut = 0;
-  for (let g = 0; g < 3; g++) {
+  let fetch = 0, jumps = 0, gpens = 0, maxOut = 0, periods = 0;
+  // (three periods, and more — up to nine — until he has gone behind the net for one: a rare play, about one period in
+  // five or six, so three alone was a coin toss whenever anything else in the game changed)
+  for (let g = 0; g < 3 || (fetch === 0 && g < 9); g++) {
+    periods++;
     const [H, A] = pair(60 + g);
     const k = new PlayRink({ home: H, away: A, players: P, lineups: [H.lineup, A.lineup], userSide: null, kind: 'reg', periodMinutes: 20, seed: 777 + g }) as any;
     let outFor = 0;
@@ -182,7 +185,7 @@ test('whole periods: the goalies go out for pucks behind the net, jump out, stay
     fetch += k.plays.filter((p: any) => /останавливает шайбу за воротами/.test(p.text)).length;
     jumps += k.plays.filter((p: any) => /выпрыгивает/.test(p.text)).length;
   }
-  console.log(`   3 periods: stopped behind the net ${fetch}, jumped out ${jumps}, the longest out of the crease ${maxOut.toFixed(1)} s, goalie penalties ${gpens}`);
+  console.log(`   ${periods} periods: stopped behind the net ${fetch}, jumped out ${jumps}, the longest out of the crease ${maxOut.toFixed(1)} s, goalie penalties ${gpens}`);
   assert.ok(fetch >= 1, 'out behind the net now and then');
   assert.ok(maxOut < 6, 'never long out of his net');
   assert.equal(gpens, 0, 'the AI never breaks the trapezoid rule');

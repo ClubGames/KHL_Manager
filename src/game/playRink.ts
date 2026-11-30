@@ -3441,11 +3441,13 @@ export class PlayRink {
     // a goal does not go through the goalie: past his body it beats him by the side with more room (or over his
     // shoulder) — it used to fly through him into the net, as if he were not there
     if (outcome === 'goal' && g && gl && dist(gl, net) < 3.5 && kind !== 'tip') {
-      const f = (gl.x - me.x) / Math.max(0.5, OPP_GOAL - me.x);
+      // (along the line the puck really takes: from the blade it leaves — a stick's length off his body — not from him)
+      const o = loc(s, p); if (o.x > OPP_GOAL - 0.3) o.x = OPP_GOAL - 0.3;
+      const f = (gl.x - o.x) / Math.max(0.5, OPP_GOAL - o.x);
       if (f > 0 && f < 1) {
-        const at = me.y + f * (ty - me.y), body = 0.5;
+        const at = o.y + f * (ty - o.y), body = 0.5;
         if (Math.abs(at - gl.y) < body && th < 0.95) {
-          const tyFor = (yc: number) => me.y + (yc - me.y) / f;
+          const tyFor = (yc: number) => o.y + (yc - o.y) / f;
           const fits = (y: number) => Math.abs(y - MID) < POST - 0.1;
           const a = tyFor(gl.y - body - 0.08), b = tyFor(gl.y + body + 0.08);
           const pick = [a, b].filter(fits).sort((u, v) => Math.abs(u - ty) - Math.abs(v - ty))[0];
@@ -4186,11 +4188,13 @@ export class PlayRink {
       let fa = c.fa;
       if (c.act?.k === 'deke') {
         const u = clamp((this.tau - c.act.t0) / DEKE_DUR[c.act.kind], 0, 1), bell = Math.sin(Math.PI * u), sd = c.act.s;
-        if (c.act.kind === 'side') off = sd * 0.55 * bell;
-        else if (c.act.kind === 'toe') { off = sd * 0.6 * bell; reach = REACH - 0.42 * bell; }
-        else if (c.act.kind === 'between') { off = sd * 0.35 * Math.sin(Math.PI * 2 * u); reach = REACH - 1.05 * bell; }
-        else if (c.act.kind === 'spin') { fa = c.fa + sd * Math.PI * 2 * smooth01(u); reach = 0.62; off = 0; }
-        else { reach = 0.5; off = 0; }
+        // (out of the stickhandling and back into it: the puck does not jump across the blade as the move starts or ends)
+        const dr = off, ease = smooth01(Math.min(u, 1 - u) / 0.2);
+        if (c.act.kind === 'side') off = sd * 0.55 * bell + dr * (1 - bell);
+        else if (c.act.kind === 'toe') { off = sd * 0.6 * bell + dr * (1 - bell); reach = REACH - 0.42 * bell; }
+        else if (c.act.kind === 'between') { off = sd * 0.35 * Math.sin(Math.PI * 2 * u) + dr * (1 - bell); reach = REACH - 1.05 * bell; }
+        else if (c.act.kind === 'spin') { fa = c.fa + sd * Math.PI * 2 * smooth01(u); reach = REACH + (0.62 - REACH) * ease; off = dr * (1 - ease); }
+        else { reach = REACH + (0.5 - REACH) * ease; off = dr * (1 - ease); }
       }
       // the manager's stickhandling: the blade carries the puck where his skill stick holds it
       const zc = this.seatOf(c);
