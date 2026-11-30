@@ -164,6 +164,12 @@ const CARRY_BEND = .45, CARRY_TWIST = -.2;
 const FIST = .07;
 /** how long a glove takes to turn round on the shaft to grip it the other way along (s) */
 const WRAP_TURN = .15;
+/** how far (m) the shoulder comes out after a hand just out of the arm's reach */
+const SHOULDER_REACH = .06;
+/** the bottom hand's grip: up to this much `lowFree` it is only loosened — the glove still on the shaft, the fingers
+ *  opening — past it the hand comes off towards his side */
+const GRIP_LOOSE = .35;
+const GRIP_FREE_EASE = .08;
 /** The steepest a skater's stick stands with its blade on the ice (the sine of the shaft's rise): the knob about waist high. */
 const STICK_MAX_RISE = .7;
 const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
@@ -286,6 +292,8 @@ export class PlayerFigure {
   private wrapSign: Record<'L' | 'R', number> = { L: 0, R: 0 };
   /** the glove turning round to grip the other way along the shaft (wrap): since when (the scene's clock) — a turn
    *  of ~0.15 s, not half a turn in one frame — and the clock this frame (skate's `now`) */
+  /** the bottom hand's off-the-stick weight last frame (eased in time) */
+  private freeSm: { at: number; v: number } | null = null;
   private wrapTurn: Record<'L' | 'R', number | null> = { L: null, R: null };
   private handClock: number | undefined;
   /** the forearm's roll last frame, each hand and each of holdOn's two passes ('L0', 'R1', …) */
@@ -883,6 +891,16 @@ export class PlayerFigure {
     const drop = clamp01((shl.y - tl.y) / .55) - clamp01((tl.y - shl.y) / .4) * .8, fwd = clamp01(tl.z / .55) * .7 + clamp01((.12 - sg * tl.x) / .35) * .5;
     this.turn('Shoulder' + side, _t1.setFromAxisAngle(Z, -.34 * drop * sg).multiply(_t2.setFromAxisAngle(Y, -.26 * fwd * sg)));
     b['Shoulder' + side].updateMatrixWorld(true);
+    // and out after the hand when it is just out of the arm's reach (the shoulder blade sliding round the ribs: the last
+    // few centimetres of a reach come from the shoulder, not a glove stopped short of the stick in mid-air)
+    {
+      const cl = b['Shoulder' + side], piv = cl.getWorldPosition(new T.Vector3()), s1 = b['UpperArm' + side].getWorldPosition(new T.Vector3());
+      const short = s1.distanceTo(target) - this.armLen * .995, v = s1.clone().sub(piv), vl = v.length();
+      if (short > .003 && vl > .03) {
+        const to = target.clone().sub(piv), ax = v.clone().cross(to);
+        if (ax.lengthSq() > 1e-8) this.rotWorld(cl, ax.normalize(), Math.min(SHOULDER_REACH / vl, short / vl, v.angleTo(to)));
+      }
+    }
     // the elbow's way: the pole, square to the shoulder–hand line — where it runs nearly along that line it says
     // nothing about which way the elbow goes, and the last way it went is kept (blended back in as the pole firms up)
     const s0 = b['UpperArm' + side].getWorldPosition(new T.Vector3()), along = target.clone().sub(s0).normalize();
@@ -912,36 +930,45 @@ export class PlayerFigure {
     this.mir(topPole); this.mir(lowPole);
     const topSd = this.topSd, lowSd = this.lowSd;
     // (off the stick: by his side a little in front, at the hip — from where his shoulder is now)
+    // (three ways of holding it, one into the next: the full grip; loosened — the glove sliding on the shaft, the fingers
+    // opening, the shoulder out after it; off it. Mixed straight from the grip to his side, the glove hung a hand's
+    // breadth off the shaft in mid-air for a third of every carry)
+    const loose = clamp01(g.lowFree / GRIP_LOOSE), free0 = smooth(clamp01((g.lowFree - GRIP_LOOSE) / (1 - GRIP_LOOSE)));
+    // (the hand coming off and back on over a moment of its own: the grip's narrower band took it off twice as fast)
+    const now = this.handClock, fs = this.freeSm;
+    let free = free0;
+    if (fs && now !== undefined && now > fs.at && now - fs.at < .25) free = lerp(fs.v, free0, 1 - Math.exp(-(now - fs.at) / GRIP_FREE_EASE));
+    this.freeSm = now !== undefined ? { at: now, v: free } : null;
     let low = g.low;
-    if (g.lowFree > 0) {
+    if (free > 0) {
       const sh = this.root.worldToLocal(this.bones['UpperArm' + lowSd].getWorldPosition(new T.Vector3()));
       const rest = sh.add(vec(lowSd === 'L' ? .12 : -.12, -.46, .14));
       // (never on top of the other glove: with the body turned — shielding the puck, the knob down by that hip — his
       // side was where the top hand holds the stick, and the two gloves came together on the knob like a bat's grip)
       const d = rest.clone().sub(g.top), dl = d.length();
       if (dl < .25) rest.copy(g.top).addScaledVector(dl > 1e-3 ? d.divideScalar(dl) : vec(lowSd === 'L' ? .7 : -.7, -.7, 0), .25);
-      low = g.low.clone().lerp(rest, g.lowFree);
+      low = g.low.clone().lerp(rest, free);
     }
     this.holdOn(topSd, g.top, topPole, g.dir, 1);
-    this.holdOn(lowSd, low, lowPole, g.dir, 1 - g.lowFree);
+    this.holdOn(lowSd, low, lowPole, g.dir, 1 - free, 1 - .4 * loose);
   }
   /**
    * One hand onto the stick at `at` (character space): the arm solved, then the glove turned round the shaft — the
    * forearm rolling a little of the way, the wrist the rest (a fist round a stick: the shaft across the palm), and the
    * arm solved again with the fist's middle (not the wrist) on the shaft. `on` < 1: the hand coming off it.
    */
-  private holdOn(sd: 'L' | 'R', at: T.Vector3, pole: T.Vector3, dir: T.Vector3, on: number) {
+  private holdOn(sd: 'L' | 'R', at: T.Vector3, pole: T.Vector3, dir: T.Vector3, on: number, closed = 1) {
     const poleW = this.dirWorld(pole);
     this.arm(sd, this.world(at), poleW);
     if (on <= .01 || !this.gloveGrp[sd]) return;
-    this.wrap(sd, dir, on);
+    this.wrap(sd, dir, on * closed);
     // the fist's middle on the shaft: the wrist back from it, along the fingers
     const hand = this.bones['Hand' + sd], fist = (this.gloveGrp[sd]!.children[0] as T.Object3D).getWorldPosition(new T.Vector3());
     const off = fist.sub(hand.getWorldPosition(new T.Vector3()));
     if (off.lengthSq() < 1e-6) return;
     off.setLength(FIST * on);
     this.arm(sd, this.world(at).sub(off), poleW);
-    this.wrap(sd, dir, on, 1);
+    this.wrap(sd, dir, on * closed, 1);
   }
   /** The glove turned round the shaft (character-space direction `dir`), weight `k`: the forearm rolls up to 45°, the wrist the rest (up to 80°). */
   private wrap(sd: 'L' | 'R', dir: T.Vector3, k: number, pass = 0) {
