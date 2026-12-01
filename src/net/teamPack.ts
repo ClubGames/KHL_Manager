@@ -1,3 +1,4 @@
+import { parseUniforms } from '../game/uniforms';
 // Clubs travel with the match: each player picks his club from his own mods, and the club goes to the other device
 // whole — players, ratings, lines, colours, the logo as a picture — so a guest without the host's mod (or with an
 // older version of it) plays it all the same. Nothing is installed on the other device: the club lives for the match.
@@ -66,7 +67,7 @@ export async function packTeam(r: NormalizedRoster, teamId: string, mod: ModInfo
   for (const id of ids) P[id] = matchPlayer({ ...r.players[id], injury: null, inLtir: false, inVhl: false });
   const lineup = autoLineup(ids, P);
   const players = ids.map(id => P[id]);
-  const team = { id: t.id, name: t.name, short: t.short, city: t.city, primaryColor: t.primaryColor, secondaryColor: t.secondaryColor };
+  const team = { id: t.id, name: t.name, short: t.short, city: t.city, primaryColor: t.primaryColor, secondaryColor: t.secondaryColor, uniforms: t.uniforms };
   const hash = hash36(JSON.stringify({ team, players: players.map(p => [p.id, p.name, p.overall, p.position, p.skills]), lineup }));
   const logo = await logoData(t);
   return { mod, team: logo ? { ...team, logo } : team, players, lineup, hash };
@@ -95,7 +96,7 @@ export function matchTeam(pack: TeamPack, side: Side): { team: Team; players: Re
     starterG: id(L.starterG), backupG: id(L.backupG), u20F: id(L.u20F), u20D: id(L.u20D),
   };
   const team: Team = {
-    ...pack.team, id: pre + pack.team.id, conference: 'Запад', division: '', budget: 0, players: Object.keys(players), lineup, record: emptyRecord(), seed: null,
+    ...pack.team, uniforms: parseUniforms(pack.team.uniforms), id: pre + pack.team.id, conference: 'Запад', division: '', budget: 0, players: Object.keys(players), lineup, record: emptyRecord(), seed: null,
   } as Team;
   return { team, players, lineup };
 }

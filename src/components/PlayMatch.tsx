@@ -1,3 +1,5 @@
+import { dressedTeam } from '../game/uniforms';
+import { MatchExit } from './MatchExit';
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import type { Game, GameEvent, Player, Team } from '../types';
 import { pads } from '../padSource';
@@ -155,17 +157,17 @@ class PlayTicker {
 }
 
 /** A career match: the books from the save, the result into the season, the goal clips kept with the save. */
-export function PlayMatch({ game, onFinished }: { game: Game; onFinished: () => void }) {
+export function PlayMatch({ game, onFinished, onCancel, onBack }: { game: Game; onFinished: () => void; onCancel: () => void; onBack: () => void }) {
   const s = useGame()!;
   const [m] = useState(() => ({ sim: makeUserSim(s, game).sim, userIdx: (game.home === s.userTeamId ? 0 : 1) as 0 | 1 }));
   // the series as it stands before this game (the scene after the siren: the handshakes, the Cup)
   const [outro] = useState<OutroInfo>(() => careerOutroInfo(s, game));
   const done = (clips: GameClips) => {
     void saveGameClips(gameClipsKey(s.saveId, s.seasonNumber, game.id), clips);
-    commitUserResult(game.id, m.sim.result());
+    commitUserResult(game.id, m.sim.result(), game.uniforms);
     onFinished();
   };
-  return <PlayMatchCore sim={m.sim} H={s.teams[game.home]} A={s.teams[game.away]} P={s.players} userIdx={m.userIdx} onDone={done} outro={outro} />;
+  return <PlayMatchCore sim={m.sim} H={dressedTeam(s.teams[game.home], game.uniforms?.home)} A={dressedTeam(s.teams[game.away], game.uniforms?.away)} onCancel={onCancel} onBack={onBack} P={s.players} userIdx={m.userIdx} onDone={done} outro={outro} />;
 }
 
 export interface PlayMatchProps {
@@ -180,13 +182,15 @@ export interface PlayMatchProps {
    * A game of its own from the menu, saved nowhere: «Буллиты» ('so': the series alone — its result is the end) or
    * «Товарищеский матч» ('match'). At the end «ещё раз» or back to the menu instead of «продолжить сезон».
    */
+  onCancel?: () => void;
+  onBack?: () => void;
   standalone?: { kind: 'so' | 'match'; onAgain: () => void; onQuit: () => void };
   /** the scene after the final siren in 3D (a playoff series, the Cup); without it — none */
   outro?: OutroInfo | null;
 }
 
 /** The played match: the rink, the input, the HUD, the intermissions, the final. */
-export function PlayMatchCore({ sim, H, A, P, userIdx, onDone, standalone, outro: outroInfo }: PlayMatchProps) {
+export function PlayMatchCore({ sim, H, A, P, userIdx, onDone, standalone, onCancel, onBack, outro: outroInfo }: PlayMatchProps) {
   const shootoutOnly = standalone?.kind === 'so' ? standalone : null;
   const settings = useSettings();
   const [phase, setPhase] = useState<Phase>('intro');
@@ -642,6 +646,7 @@ export function PlayMatchCore({ sim, H, A, P, userIdx, onDone, standalone, outro
       </main>
 
       {/* Intro: what to press */}
+      {onCancel && phase !== 'final' && phase !== 'outro' && <MatchExit visible={phase !== 'playing' || paused} captureEscape={phase === 'intro'} started={phase !== 'intro'} onPause={() => setPaused(true)} onCancel={onCancel} onBack={onBack} />}
       {phase === 'intro' && (
         <Sheet>
           <div className="flex items-center justify-center gap-3 mb-2">

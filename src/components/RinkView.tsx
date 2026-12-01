@@ -1,3 +1,4 @@
+import { resolveUniform } from '../game/uniforms';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { GameEvent, Player, Team } from '../types';
 import { clipFrame, liveRinkFrame, type LiveFrame } from '../game/rinkPlayback';
@@ -53,6 +54,7 @@ function RinkMarkings() {
 export type RinkOfficial = { x: number; y: number; ref: boolean; signal: boolean; heading: number };
 const officialLabel = (o: RinkOfficial) => (o.ref ? 'Главный судья' : 'Линейный судья');
 export function RinkSvg({ frame, home, away, players, aim, officials }: { frame: LiveFrame; home: Team; away: Team; players: Record<string, Player>; aim?: { x: number; y: number; charge: number } | null; officials?: readonly RinkOfficial[] }) {
+  const kits = [resolveUniform(home, 0), resolveUniform(away, 1)];
   return <svg viewBox="0 0 100 50" className="w-full h-full" role="img" aria-label="Площадка сверху: хоккеисты и шайба" data-rink-svg>
     <RinkMarkings />
     {frame.skaters.map(p => <g key={`${p.side}-${p.id}`} transform={`translate(${p.pos.x} ${p.pos.y / 2})`} data-rink-player={p.id}>
@@ -61,8 +63,8 @@ export function RinkSvg({ frame, home, away, players, aim, officials }: { frame:
       {frame.carrier === p.id && !p.goalie && <g data-rink-carrier><circle r="3.1" fill="#2ee6ff2e" stroke="#2ee6ff" strokeWidth=".55" /><circle r="3.1" fill="none" stroke="#06283a" strokeWidth=".15" strokeDasharray=".9 .7" /></g>}
       {p.ctrl && <g data-rink-ctrl><circle r="2.5" fill="#ffd23f33" stroke="#ffd23f" strokeWidth=".45" /><path d="M -1 -4.2 H 1 L 0 -2.9 Z" fill="#ffd23f" /></g>}
       {(p.fall ?? 0) > .3 && <path d="M -1.6 -1.6 L 1.6 1.6 M 1.6 -1.6 L -1.6 1.6" stroke="#e5323e" strokeWidth=".3" opacity={p.fall} />}
-      {p.goalie ? <rect x="-1.4" y="-1" width="2.8" height="2" rx=".5" fill={p.side ? '#f7fafc' : home.primaryColor} stroke={p.side ? away.primaryColor : '#fff'} strokeWidth=".35" /> : <circle r="1.3" fill={p.side ? '#f7fafc' : home.primaryColor} stroke={p.side ? away.primaryColor : '#0b1726'} strokeWidth={p.side ? '.5' : '.35'} />}
-      <text y=".4" textAnchor="middle" fontSize="1.2" fontWeight="bold" fill={p.side ? away.primaryColor : '#fff'} stroke={p.side ? '#fff' : '#000'} strokeWidth=".15" paintOrder="stroke" fontFamily="sans-serif">{players[p.id]?.number ?? ''}</text>
+      {p.goalie ? <rect x="-1.4" y="-1" width="2.8" height="2" rx=".5" fill={kits[p.side].jersey} stroke={kits[p.side].trim} strokeWidth=".35" /> : <circle r="1.3" fill={kits[p.side].jersey} stroke={kits[p.side].trim} strokeWidth={p.side ? '.5' : '.35'} />}
+      <text y=".4" textAnchor="middle" fontSize="1.2" fontWeight="bold" fill={kits[p.side].numberFill} stroke={kits[p.side].numberStroke} strokeWidth=".15" paintOrder="stroke" fontFamily="sans-serif">{players[p.id]?.number ?? ''}</text>
     </g>)}
     {officials?.map((o, i) => <g key={i} transform={`translate(${o.x} ${o.y / 2})`} aria-label={officialLabel(o)} data-rink-official={o.ref ? 'ref' : 'line'} data-rink-signal={o.signal || undefined}>
       <circle r="1" fill="#f4f6f8" stroke={o.ref ? '#ff6a1a' : '#202a34'} strokeWidth=".32" /><path d="M-.5 -.8 V.8 M0 -.95 V.95 M.5 -.8 V.8" stroke="#202a34" strokeWidth=".22" />
@@ -150,8 +152,8 @@ export function LiveRink({ ticker, ids, goalies, event, home, away, players, run
     {!bare && <div className="flex items-center justify-between gap-2 px-2.5 py-1 text-[11px] border-b border-line min-h-[26px]">
       <span className="flex items-center gap-2 min-w-0">
         {/* Who attacks which way: teams switch ends every period. */}
-        <span className="flex items-center gap-1 shrink-0" data-rink-ends={flipped ? 'switched' : 'normal'}><i style={{ background: home.primaryColor }} className="inline-block w-2 h-2 rounded-full border border-white/50" />{flipped ? `← ${home.short}` : `${home.short} →`}</span>
-        <span className="flex items-center gap-1 shrink-0">{flipped ? `${away.short} →` : `← ${away.short}`}<i style={{ background: '#f7fafc', borderColor: away.primaryColor }} className="inline-block w-2 h-2 rounded-full border-2" /></span>
+        <span className="flex items-center gap-1 shrink-0" data-rink-ends={flipped ? 'switched' : 'normal'}><i style={{ background: resolveUniform(home, 0).jersey }} className="inline-block w-2 h-2 rounded-full border border-white/50" />{flipped ? `← ${home.short}` : `${home.short} →`}</span>
+        <span className="flex items-center gap-1 shrink-0">{flipped ? `${away.short} →` : `← ${away.short}`}<i style={{ background: resolveUniform(away, 1).jersey, borderColor: resolveUniform(away, 1).trim }} className="inline-block w-2 h-2 rounded-full border-2" /></span>
         <span className="truncate text-muted" data-rink-caption>{frame.caption ?? ''}</span>
       </span>
       <span className="flex items-center gap-2 shrink-0">

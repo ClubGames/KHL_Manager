@@ -1,3 +1,4 @@
+import { resolveUniform } from '../game/uniforms';
 import * as T from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Team } from '../types';
@@ -61,9 +62,7 @@ export function boxSeat(side: 0 | 1, slot: number) {
 /** Kit colours of the low-poly bench players. */
 export type BenchKit = { jersey: string; trim: string; pants: string; socks: string; helmet: string; glove: string };
 export function defaultBenchKit(team: Team, side: 0 | 1): BenchKit {
-  return side === 0
-    ? { jersey: team.primaryColor, trim: team.secondaryColor, pants: '#1a1f27', socks: team.primaryColor, helmet: team.primaryColor, glove: '#1a1f27' }
-    : { jersey: '#f4f7fa', trim: team.primaryColor, pants: '#1a1f27', socks: '#f4f7fa', helmet: '#f4f7fa', glove: team.primaryColor };
+  return resolveUniform(team, side);
 }
 
 const SKIN = ['#e3b796', '#d6a585', '#c48f6c', '#ebc3a4'], HAIR = ['#3b2a20', '#8f8f8f', '#1c1c1c', '#6b4a2e', '#c9c2b8'];

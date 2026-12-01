@@ -1,11 +1,11 @@
 // The online match's messages (one JSON object per line over the LAN socket, see lan.ts) and the compact form of the
 // rink frames the host streams to the guest. Bump PROTO whenever a message changes shape: two builds with different
 // numbers refuse to play each other (the lobby says which one has to be updated).
-import type { GameEvent, Lineup, Player } from '../types';
+import type { GameEvent, Lineup, Player, Team } from '../types';
 import type { PadState, PenaltyClock, PlayOut, RinkFrame, RinkTick, Side } from '../game/playRink';
 import type { OutroSpec } from '../components/matchOutro';
 
-export const PROTO = 3;
+export const PROTO = 4;
 /** TCP port of the host's game; the UDP port its «game here» beacons go to (see lan.ts). */
 export const LAN_PORT = 47810;
 export const BEACON_PORT = 47811;
@@ -17,7 +17,7 @@ export interface ModInfo { id: string; name: string; version?: string }
 export interface TeamPack {
   /** the mod it comes from (null: a roster file picked by hand) */
   mod: ModInfo | null;
-  team: { id: string; name: string; short: string; city: string; primaryColor: string; secondaryColor: string; logo?: string };
+  team: { id: string; name: string; short: string; city: string; primaryColor: string; secondaryColor: string; logo?: string; uniforms?: Team['uniforms'] };
   players: Player[];
   lineup: Lineup;
   /** a short fingerprint of the club's data (two devices with the same mod build the same) */

@@ -1,3 +1,4 @@
+import { uniformCacheKey } from '../game/uniforms';
 import { useEffect, useRef, useState } from 'react';
 import * as T from 'three';
 import type { Player, Team } from '../types';
@@ -134,7 +135,7 @@ export function LiveScene3D(props: Props) {
   // Clubs and players are read when the scene is built: a store update during the match must not rebuild it.
   const clubs = useRef({ home: props.home, away: props.away, players: props.players });
   clubs.current = { home: props.home, away: props.away, players: props.players };
-  const matchKey = `${props.home.id}|${props.away.id}|${props.home.primaryColor}|${props.away.primaryColor}`;
+  const matchKey = uniformCacheKey(props.home, props.away);
   const tickerRef = useRef(props.ticker); tickerRef.current = props.ticker;
   const rosterRef = useRef(props.roster); rosterRef.current = props.roster;
 

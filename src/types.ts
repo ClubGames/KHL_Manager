@@ -245,6 +245,13 @@ export interface AllStarResult {
   userSelectedIds: string[];
 }
 
+export interface UniformColors {
+  jersey: string; trim: string; trim2: string; pants: string; socks: string; sockTrim: string;
+  helmet: string; glove: string; numberFill: string; numberStroke: string; pads: string;
+}
+export type TeamUniform = Partial<UniformColors> & { id: string; name: string };
+export interface MatchUniforms { home: UniformColors; away: UniformColors; homeId?: string; awayId?: string }
+
 export interface Team {
   id: string;
   name: string;
@@ -254,6 +261,9 @@ export interface Team {
   division: string;
   primaryColor: string;
   secondaryColor: string;
+  uniforms?: { home?: TeamUniform; away?: TeamUniform; alternates?: TeamUniform[] };
+  /** Presentation-only copy used by a match; never changes club colours. */
+  matchUniform?: UniformColors;
   /** Optional custom logo URL or relative path (KHL clubs use built-in logos automatically). */
   logo?: string;
   budget: number;
@@ -291,6 +301,7 @@ export interface Team {
 export type GameKind = 'regular' | 'playoff';
 
 export interface Game {
+  uniforms?: MatchUniforms;
   id: number;
   day: number;
   home: string;
