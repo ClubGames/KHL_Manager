@@ -1,0 +1,70 @@
+import type { ReleaseKind } from './replayMotion';
+
+/** Authored technique, not IK limits. All vectors are in a right-shot character
+ * frame (+x left, +y up, +z forward); PlayerFigure mirrors them once for lefties.
+ * Distances suit this stylised rig, not universal coaching measurements. */
+export type StickGripType = 'carry' | 'stickhandling' | 'wristShot' | 'snapShot' | 'slapShot'
+  | 'backhand' | 'pass' | 'saucer' | 'tip' | 'faceoff' | 'pokeCheck' | 'oneHanded';
+type V3 = readonly [number, number, number];
+export type StickGripProfile = {
+  readonly gap: number;
+  /** Offset from the action's authored upper-hand target, before IK. */
+  readonly topOffset: V3;
+  readonly topPole: V3;
+  readonly lowPole: V3;
+  /** Lower hand closes loosely when handling, firmly when loading a shot. */
+  readonly lowerWrap: number;
+  /** How strongly presentation preserves the authored spacing while still sliding for reach. */
+  readonly guidance: number;
+};
+/** Reach/safety envelope, NOT the desired gap for every action. */
+export const GRIP_LIMITS = { near: .16, far: .5 } as const;
+const carry: StickGripProfile = { gap: .3, topOffset: [0, 0, 0], topPole: [1, -.6, -.6], lowPole: [-1, -.8, -.3], lowerWrap: 1, guidance: 0 };
+export const STICK_GRIPS: Readonly<Record<StickGripType, StickGripProfile>> = {
+  carry,
+  stickhandling: { ...carry, gap: .28, lowPole: [-1, -.72, -.36], lowerWrap: .94 },
+  wristShot: { ...carry, gap: .4, guidance: .7, topPole: [1, -.55, -.62], lowPole: [-1, -.68, -.22] },
+  snapShot: { ...carry, gap: .4, guidance: .7, topPole: [1, -.56, -.6], lowPole: [-1, -.66, -.24] },
+  slapShot: { ...carry, gap: .45, topPole: [1, -.45, -.65], lowPole: [-1, -.55, -.18] },
+  // Same hands stay on the stick. Backhand reverses the sweep, not handedness.
+  backhand: { ...carry, gap: .36, topPole: [1, -.61, -.59], lowPole: [-1, -.79, -.31] },
+  pass: { ...carry, lowPole: [-1, -.76, -.28] },
+  saucer: { ...carry, lowPole: [-1, -.74, -.26] },
+  tip: { ...carry, lowPole: [-1, -.75, -.3] },
+  faceoff: { ...carry, gap: .44, guidance: 1, topPole: [1, -.65, -.55], lowPole: [-1, -.85, -.2] },
+  pokeCheck: { ...carry, gap: .24, topOffset: [0, 0, .02], lowPole: [-1, -.6, -.35], lowerWrap: .85 },
+  // The free hand is positioned by the existing priority-based arm requests.
+  oneHanded: { ...carry, lowerWrap: 0 },
+};
+const unit = (x: number) => Math.max(0, Math.min(1, x));
+const mix = (a: number, b: number, w: number) => a + (b - a) * w;
+const mixV = (a: V3, b: V3, w: number): V3 => a.map((v, i) => mix(v, b[i], w)) as [number, number, number];
+const releaseProfile: Record<ReleaseKind, StickGripType> = {
+  wrist: 'wristShot', snap: 'snapShot', slap: 'slapShot', backhand: 'backhand', pass: 'pass', saucer: 'saucer', tip: 'tip',
+};
+export type StickGripInput = {
+  kind?: ReleaseKind;
+  /** Already eased action envelopes (0..1), not discrete animation IDs. */
+  load?: number; follow?: number; handling?: number; faceoff?: number; poke?: number; oneHanded?: number;
+};
+/** Stateless technique mixer. Its callers own time, rewind and pause semantics.
+ * Never filter the puck or replace hard collision/reach constraints here. */
+export function sampleStickGrip(input: StickGripInput = {}): StickGripProfile {
+  let out = { ...carry };
+  const blend = (type: StickGripType, amount: number) => {
+    const w = unit(amount), p = STICK_GRIPS[type];
+    if (w <= 0) return;
+    out = { gap: mix(out.gap, p.gap, w), topOffset: mixV(out.topOffset, p.topOffset, w),
+      topPole: mixV(out.topPole, p.topPole, w), lowPole: mixV(out.lowPole, p.lowPole, w), lowerWrap: mix(out.lowerWrap, p.lowerWrap, w), guidance: mix(out.guidance, p.guidance, w) };
+  };
+  const action = unit(Math.max(input.load ?? 0, (input.follow ?? 0) * .5));
+  blend('stickhandling', (input.handling ?? 0) * (1 - action));
+  if (input.kind) blend(releaseProfile[input.kind], action);
+  // Preserve a loaded grip, but let the lower hand slide freely through the
+  // fast release rather than dragging a wide, unreachable contact behind it.
+  out.guidance *= unit(input.load ?? 0);
+  blend('pokeCheck', input.poke ?? 0);
+  blend('faceoff', input.faceoff ?? 0);
+  blend('oneHanded', input.oneHanded ?? 0);
+  return out;
+}
