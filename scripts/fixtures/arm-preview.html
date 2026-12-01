@@ -58,11 +58,11 @@ const slider = document.querySelector('#frame'), pause = document.querySelector(
 const shots = ['wrist', 'snap', 'slap', 'backhand', 'pass', 'saucer', 'tip'];
 const moves = ['side', 'toe', 'between', 'spin', 'fake', 'shoulder', 'hip', 'pin', 'lift', 'reach', 'push', 'kick', 'cel1', 'cel2', 'cel3', 'cel4', 'celStick', 'celKnee', 'celPump', 'fHook', 'fHigh'];
 const stances = ['block', 'oneTimer', 'call', 'vision', 'hustle', 'protect', 'board', 'sweep'];
-for (const [value, text] of [['carry', 'Обычное ведение'], ['handling', 'Ведение с перекладкой'], ['possession', 'Подбор → потеря → подбор'], ['transition', 'Ведение → бросок → возврат'], ...[...shots, ...moves, ...stances].map(x => [x, x])]) {
+for (const [value, text] of [['carry', 'Обычное ведение'], ['faceoff', 'Вбрасывание: стойка центра'], ['faceoffTransition', 'Подход → вбрасывание → выход'], ['handling', 'Ведение с перекладкой'], ['possession', 'Подбор → потеря → подбор'], ['transition', 'Ведение → бросок → возврат'], ...[...shots, ...moves, ...stances].map(x => [x, x])]) {
   const option = document.createElement('option'); option.value = value; option.textContent = text; action.append(option);
 }
 let figure, time = 0, paused = false, manual = false, last = performance.now();
-const duration = k => k === 'transition' || k === 'possession' ? 5 : 3;
+const duration = k => k === 'transition' || k === 'possession' || k === 'faceoffTransition' ? 5 : 3;
 function reset() {
   if (figure) { scene.remove(figure.root); figure.dispose(); }
   figure = new PlayerFigure(template, { ...kit, hand: hand.value });
@@ -75,19 +75,26 @@ function poseAt(t, k = action.value, h = hand.value) {
   if (shots.includes(k)) { shot = -1 + u * 2.9; opts.kind = k; }
   else if (moves.includes(k)) { opts.move = k; opts.moveT = u; }
   else if (stances.includes(k)) { opts.stance = k; opts.stanceT = Math.sin(u * Math.PI); }
+  else if (k === 'faceoff' || k === 'faceoffTransition') {
+    opts.faceoff = k === 'faceoff' ? 1 : t >= 1 && t < 3.5 ? 1 : 0;
+    opts.reach = null; opts.reachWeight = 0;
+    if (k === 'faceoffTransition' && t >= 2.7 && t < 3.5) {
+      opts.reach = new T.Vector3(Math.sin(t * 29) * .12, 0, .95 + Math.sin(t * 23) * .06); opts.reachWeight = 1;
+    }
+  }
   else if (k === 'handling') { opts.reach.x = -handledOffset(sign, Math.sin(t * 2.1)); opts.handle = Math.sin(t * 2.1); }
   else if (k === 'possession') {
     opts.reachWeight = t >= 1 && t < 2 || t >= 3 ? 1 : 0;
     if (t >= 3 && t < 4) opts.reach.set(0, 0, .38);
   }
   else if (k === 'transition' && t >= 1.2 && t < 3.6) { shot = -1 + (t - 1.2) / 2.4 * 2.9; opts.kind = 'wrist'; }
-  return { phase: t * 7, amp: .5, shot, opts };
+  return { phase: t * 7, amp: k === 'faceoff' || k === 'faceoffTransition' ? 0 : .5, shot, opts };
 }
 function renderPose(t, k = action.value) {
   const pose = poseAt(t, k);
   figure.skate(pose.phase, pose.amp, pose.shot, 0, pose.opts);
   puck.visible = k === 'carry' || k === 'handling' || (k === 'possession' && pose.opts.reachWeight > 0) || (k === 'transition' && pose.shot === undefined);
-  puck.position.copy(pose.opts.reach); puck.position.y = .0125;
+  if (pose.opts.reach) puck.position.copy(pose.opts.reach); puck.position.y = .0125;
   renderer.render(scene, camera);
   return pose;
 }

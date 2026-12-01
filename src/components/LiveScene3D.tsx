@@ -24,7 +24,7 @@ import { releaseHeading } from './replayMotion';
 import { replayPreset, type ReplayQuality } from './ReplayScene';
 import { createIceSpray } from './iceSpray';
 import { newGait, stepGait, strideRate, styleOf, type GaitState, type SkateStyle } from './skateGait';
-import { LiveMotion, LOOKAHEAD, puckVelocity, shownSkaters, type LiveMotionLike, type LiveSource } from './liveMotion';
+import { LiveMotion, LOOKAHEAD, puckVelocity, shownSkaters, faceoffReadiness, type LiveMotionLike, type LiveSource } from './liveMotion';
 
 /**
  * The whole match in 3D, frame for frame the same hockey as the 2D rink: every render reads `ai.frameAt(tau)`
@@ -1080,11 +1080,12 @@ export function LiveScene3D(props: Props) {
             if (style) kneel = smooth01((gt - .3) / .35) * (1 - smooth01((gt - 2.4) / .5));
           }
           local.copy(puckWorld); a.figure.root.worldToLocal(local);
+          const faceoff = faceoffReadiness(f, p.id, speed);
           let reach: T.Vector3 | null = null, reachWeight = 0;
           const near = Math.hypot(local.x + .3 * hand, local.z - .85);
           if (p.move === 'reach' && pw.y < .4 && local.z > .2 && Math.hypot(local.x, local.z) < 2.8) reach = local.clone();
           // the centres battling for the dropped puck: both blades on it, fighting
-          const battle = f.faceoff && pw.y < .06 && local.z > 0 && Math.hypot(local.x, local.z) < 1.9;
+          const battle = faceoff > .5 && pw.y < .06 && local.z > 0 && Math.hypot(local.x, local.z) < 1.9;
           if (battle) { reach = local.clone().add(new T.Vector3(Math.sin(tau * 29 + a.phase) * .12, 0, Math.sin(tau * 23) * .06)); reachWeight = 1; carrierW = Math.max(carrierW, 1); }
           if (!battle && pw.y < .25 && local.z > .1 && local.z < 1.8 && Math.abs(local.x) < 1.3 && near < 1.4 && !(shot !== undefined && shot > 0)) {
             reachWeight = (f.carrier === p.id ? 1 : .6) * (1 - smooth01((near - .55) / .85));
@@ -1139,7 +1140,7 @@ export function LiveScene3D(props: Props) {
           }
           const bareStick = gear.has(`${p.id}:stick`);
           a.figure.setBare({ gloves: [gear.has(`${p.id}:gloveL`), gear.has(`${p.id}:gloveR`)], helmet: gear.has(`${p.id}:helmet`) });
-          poses.push({ fighter: fightOpt ? { a, fp: fightOpt } : undefined, figure: a.figure, args: [a.phase, amp * (1 - fall), shot, cheer, { noStick: bareStick || undefined, fight: fightOpt, bank, reach, reachWeight, jolt: a.jolt && a.jolt.k > .01 ? a.jolt : null, threat, tight, fallReach, kind: rel?.rel.kind, deke: p.deke, check: p.check, poke: p.poke, move: p.move, moveT: p.moveT, stagger: p.stagger, down: fall, pitch: laid ? pitch : undefined, pitchLift: laid ? a.group.position.y : undefined, fall: fall > 0 && !laid ? { ...ft.st, kind: fk, side: fs } : undefined, gait, style: a.style, pump, kneel, t: tau - (goal?.tau ?? 0), stance: p.stance, stanceT: p.stanceT, handle: p.handle, now: tau }], w: reachWeight, carrier: f.carrier === p.id, down: fall > 0 ? { a, fall, st: ft.st, dive: diving } : undefined });
+          poses.push({ fighter: fightOpt ? { a, fp: fightOpt } : undefined, figure: a.figure, args: [a.phase, amp * (1 - fall), shot, cheer, { noStick: bareStick || undefined, fight: fightOpt, bank, faceoff, reach, reachWeight, jolt: a.jolt && a.jolt.k > .01 ? a.jolt : null, threat, tight, fallReach, kind: rel?.rel.kind, deke: p.deke, check: p.check, poke: p.poke, move: p.move, moveT: p.moveT, stagger: p.stagger, down: fall, pitch: laid ? pitch : undefined, pitchLift: laid ? a.group.position.y : undefined, fall: fall > 0 && !laid ? { ...ft.st, kind: fk, side: fs } : undefined, gait, style: a.style, pump, kneel, t: tau - (goal?.tau ?? 0), stance: p.stance, stanceT: p.stanceT, handle: p.handle, now: tau }], w: reachWeight, carrier: f.carrier === p.id, down: fall > 0 ? { a, fall, st: ft.st, dive: diving } : undefined });
         }
         let blade: { x: number; z: number; w: number } | null = null;
         for (const { figure, args, w, carrier, down, fighter } of poses) {
