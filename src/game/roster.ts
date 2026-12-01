@@ -1,3 +1,4 @@
+import { parseUniforms } from './uniforms';
 import { isApp, saveFile } from '../platform';
 import { ensureTeamManagement, normalizeCoach } from './coaching';
 import { makeCoach } from './coachData';
@@ -288,6 +289,7 @@ export function normalizeRoster(json: unknown): NormalizedRoster {
       primaryColor: String(t?.primaryColor ?? t?.color ?? officialColors?.primaryColor ?? PALETTE[i % PALETTE.length]),
       secondaryColor: String(t?.secondaryColor ?? officialColors?.secondaryColor ?? '#FFFFFF'),
       ...(rawLogo ? { logo: rawLogo } : {}),
+      uniforms: parseUniforms(t?.uniforms, message => warnings.push(`«${name}»: ${message}`)),
       budget: Math.max(0, num(t?.budget, DEFAULT_BUDGET)),
       players: ids,
       lineup: emptyLineup(),

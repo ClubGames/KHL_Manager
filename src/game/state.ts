@@ -436,6 +436,14 @@ export function adoptRosterUpdates(s: GameState, r: Pick<NormalizedRoster, 'play
       n++;
     }
   }
+  for (const src of r.teams) {
+    const team = s.teams[src.id];
+    if (team && JSON.stringify(team.uniforms) !== JSON.stringify(src.uniforms)) {
+      if (src.uniforms) team.uniforms = structuredClone(src.uniforms);
+      else delete team.uniforms;
+      n++;
+    }
+  }
   const coachKey = (name: string) => name.trim().toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' ');
   const coachFaces = new Map<string, string>();
   for (const t of r.teams) for (const c of t.coaches ?? []) coachFaces.set(coachKey(c.name), c.face ?? '');
@@ -802,8 +810,10 @@ function noteGoalieRotation(state: GameState, g: Game, home: Lineup, away: Lineu
 }
 
 export function makeUserSim(state: GameState, g: Game): { sim: GameSim; home: Lineup; away: Lineup } {
-  const home = prepareLineup(state, g.home);
-  const away = prepareLineup(state, g.away);
+  // Preparing a cancellable match must not write AI lineups into the live save.
+  const preparation = { ...state, teams: { ...state.teams, [g.home]: { ...state.teams[g.home] }, [g.away]: { ...state.teams[g.away] } } };
+  const home = prepareLineup(preparation, g.home);
+  const away = prepareLineup(preparation, g.away);
   const derby = getDerby(state.teams[g.home], state.teams[g.away]);
   const sim = new GameSim(buildSimTeam(state, g.home, home), buildSimTeam(state, g.away, away), state.players, g.kind === 'playoff', derby);
   sim.userSide = g.home === state.userTeamId ? 0 : g.away === state.userTeamId ? 1 : null;
@@ -1314,7 +1324,7 @@ function postDay(state: GameState) {
   else if (state.phase === 'playoffs') ensurePlayoffDay(state);
 }
 
-export function simulateDay(includeUser: boolean): boolean {
+export function simulateDay(includeUser: boolean, appearance?: Pick<Game, 'id' | 'uniforms'>): boolean {
   let userSimmed = false;
   store.update((state) => {
     const U = state.userTeamId;
@@ -1326,7 +1336,7 @@ export function simulateDay(includeUser: boolean): boolean {
       const res = runGame(state, g);
       const u = g.home === U || g.away === U;
       commitResult(state, g, res);
-      if (u) userSimmed = true;
+      if (u) { if (appearance?.id === g.id && appearance.uniforms) g.uniforms = appearance.uniforms; userSimmed = true; }
     }
     state.day += 1;
     postDay(state);
@@ -1393,10 +1403,11 @@ export function simulateToNextUserGame(stopOnInbox = false): 'userGame' | 'offse
   return result;
 }
 
-export function commitUserResult(gameId: number, result: GameResult) {
+export function commitUserResult(gameId: number, result: GameResult, uniforms?: Game['uniforms']) {
   store.update((state) => {
     const g = (state.schedule[state.day] ?? []).find((x) => x.id === gameId);
     if (!g || g.played) return;
+    if (uniforms) g.uniforms = uniforms;
     commitResult(state, g, result);
     for (const o of state.schedule[state.day]) if (!o.played) commitResult(state, o, runGame(state, o));
     state.day += 1;

@@ -1,7 +1,10 @@
-import type { Game } from '../types';
+import { useState } from 'react';
+import { UniformPicker } from './UniformPicker';
+import { resolveUniform } from '../game/uniforms';
+import type { Game, MatchUniforms } from '../types';
 import { useGame } from '../game/state';
 import { cn } from '../utils/cn';
-import { Icon, Modal, TeamLogo } from './ui';
+import { Button, Icon, Modal, TeamLogo } from './ui';
 
 export type MatchMode = 'play' | 'watch' | 'quick';
 
@@ -14,6 +17,7 @@ const MODES: { id: MatchMode; title: string; text: string; icon: string; tone: s
 /** «Играть матч»: how the manager wants to take the game — play it, watch it from the bench, or just the result. */
 export function MatchModeModal({ game, onClose, onPick }: { game: Game | null; onClose: () => void; onPick: (mode: MatchMode, game: Game) => void }) {
   const s = useGame();
+  const [uniforms, setUniforms] = useState<MatchUniforms | undefined>(game?.uniforms);
   const H = game && s ? s.teams[game.home] : null, A = game && s ? s.teams[game.away] : null;
   return (
     <Modal open={!!game} onClose={onClose} title={<span className="font-display uppercase tracking-wide">Как сыграть матч?</span>} width="max-w-lg">
@@ -22,9 +26,10 @@ export function MatchModeModal({ game, onClose, onPick }: { game: Game | null; o
           <TeamLogo team={H} size={28} /><b>{H.short}</b><span className="text-muted">—</span><b>{A.short}</b><TeamLogo team={A} size={28} />
         </div>
       )}
+      {H && A && <UniformPicker value={uniforms} home={H} away={A} onChange={setUniforms} />}
       <div className="flex flex-col gap-2" data-match-modes>
         {MODES.map((m) => (
-          <button key={m.id} type="button" onClick={() => game && onPick(m.id, game)} className={cn('w-full text-left rounded-md border-2 px-3 py-2.5 flex items-start gap-3 transition-colors', m.tone)} data-match-mode={m.id}>
+          <button key={m.id} type="button" onClick={() => game && H && A && onPick(m.id, { ...game, uniforms: uniforms ?? { home: resolveUniform(H, 0), away: resolveUniform(A, 1) } })} className={cn('w-full text-left rounded-md border-2 px-3 py-2.5 flex items-start gap-3 transition-colors', m.tone)} data-match-mode={m.id}>
             <Icon name={m.icon} className="w-5 h-5 mt-0.5" />
             <span className="min-w-0">
               <span className="block font-semibold">{m.title}</span>
@@ -33,6 +38,7 @@ export function MatchModeModal({ game, onClose, onPick }: { game: Game | null; o
           </button>
         ))}
       </div>
+      <Button className="w-full mt-3" onClick={onClose} data-match-cancel>Отмена · вернуться в меню</Button>
     </Modal>
   );
 }

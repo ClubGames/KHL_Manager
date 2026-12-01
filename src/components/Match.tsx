@@ -1,3 +1,5 @@
+import { dressedTeam } from '../game/uniforms';
+import { MatchExit } from './MatchExit';
 import { memo, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { MutableRefObject } from 'react';
 import type { AttackStyle, ForecheckStyle, Game, GameEvent, Lineup, PullGoaliePolicy } from '../types';
@@ -60,13 +62,13 @@ function cloneL(L: Lineup): Lineup {
 
 const EVENT_COLOR: Record<string, string> = { goal: '#E5323E', shot: '#93A4BC', miss: '#93A4BC', penalty: '#F2B544', hit: '#8FD8F0', period_start: '#3FCF8E', period_end: '#3FCF8E', so_goal: '#E5323E', so_miss: '#93A4BC' };
 
-export function Match({ game, onFinished }: { game: Game; onFinished: () => void }) {
+export function Match({ game, onFinished, onCancel, onBack }: { game: Game; onFinished: () => void; onCancel: () => void; onBack: () => void }) {
   const s = useGame()!;
   const P = s.players;
-  const H = s.teams[game.home];
-  const A = s.teams[game.away];
+  const H = useMemo(() => dressedTeam(s.teams[game.home], game.uniforms?.home), [s.teams, game.home, game.uniforms]);
+  const A = useMemo(() => dressedTeam(s.teams[game.away], game.uniforms?.away), [s.teams, game.away, game.uniforms]);
   const userIdx: 0 | 1 = game.home === s.userTeamId ? 0 : 1;
-  const ctx = useRef(makeUserSim(s, game)).current;
+  const [ctx] = useState(() => makeUserSim(s, game));
   const sim = ctx.sim;
   const [userL, setUserL] = useState<Lineup>(cloneL(sim.team(userIdx).lineup));
   const [feed, setFeed] = useState<FeedItem[]>([]);
@@ -979,6 +981,7 @@ export function Match({ game, onFinished }: { game: Game; onFinished: () => void
   );
   return (
     <div className={cn('rink-lines flex flex-col', land ? 'h-[100dvh] overflow-hidden' : 'min-h-screen')} data-match-root>
+      {status !== 'done' && <MatchExit started={status !== 'intro'} onPause={() => { setPaused(true); setBreakHold(true); }} onCancel={onCancel} onBack={onBack} />}
       <header className="sticky top-0 z-30 land:static land:shrink-0 bg-panel/95 backdrop-blur border-b border-line">
         {sim.derby && (
           <div className="bg-gradient-to-r from-accent/25 via-gold/20 to-accent/25 border-b border-gold/30 px-3 py-1 text-center text-[11px] sm:text-xs truncate land:hidden" data-derby-banner>
@@ -1415,7 +1418,7 @@ export function Match({ game, onFinished }: { game: Game; onFinished: () => void
               size="lg"
               onClick={() => {
                 { const kept: GameClips = {}; for (const e of sim.events) if (e.type === 'goal') { const c = clipFor(e); if (c) kept[goalClipKey(e)] = c; } void saveGameClips(gameClipsKey(s.saveId, s.seasonNumber, game.id), kept); }
-                commitUserResult(game.id, sim.result());
+                commitUserResult(game.id, sim.result(), game.uniforms);
                 onFinished();
               }}
             >

@@ -1,3 +1,4 @@
+import { resolveUniform } from '../game/uniforms';
 import { useEffect, useRef, useState, type MutableRefObject, type ReactNode } from 'react';
 import { newGait, stepGait, styleOf, type Gait, type SkateStyle } from './skateGait';
 import * as T from 'three';
@@ -184,18 +185,19 @@ export function ReplayScene(props: Props) {
           return { track, group, legs: [] as T.Mesh[], stick: none, torso: none as unknown as T.Mesh, glove: undefined as T.Mesh | undefined, distance: distanceTable(track.keys) };
         }
         const team = track.side === 0 ? home : away;
-        const jersey = mat(track.side === 0 ? team.primaryColor : '#f4f7fa'), trim = mat(track.side === 0 ? team.secondaryColor : team.primaryColor);
+        const colors = resolveUniform(team, track.side);
+        const jersey = mat(colors.jersey), trim = mat(colors.trim);
         const group = new T.Group(); scene.add(group);
         const torso = addMesh(group, new T.CylinderGeometry(.28, .35, .65, 8), jersey, 0, 1.18); torso.rotation.z = -.13;
         box(group, .56, .12, .53, trim, 0, .98);
-        addMesh(group, new T.SphereGeometry(.24, 10, 8), jersey, .08, 1.76);
+        addMesh(group, new T.SphereGeometry(.24, 10, 8), mat(colors.helmet), .08, 1.76);
         box(group, .1, .20, .32, steel, .28, 1.70);
         const legs: T.Mesh[] = [];
         for (const sign of [-1, 1]) {
-          const leg = box(group, track.goalie ? .29 : .19, .60, .20, track.goalie ? white : dark, 0, .47, sign * .21); legs.push(leg);
+          const leg = box(group, track.goalie ? .29 : .19, .60, .20, mat(track.goalie ? colors.pads : colors.pants), 0, .47, sign * .21); legs.push(leg);
           box(group, .43, .09, .09, steel, .07, .09, sign * .23);
           rod(group, new T.Vector3(0, 1.38, sign * .28), new T.Vector3(.4, .95, sign * .38), .12, jersey);
-          addMesh(group, new T.SphereGeometry(.13, 6, 5), dark, .4, .95, sign * .38);
+          addMesh(group, new T.SphereGeometry(.13, 6, 5), mat(colors.glove), .4, .95, sign * .38);
         }
         const stick = new T.Group(); stick.position.set(.4, 1, .35); group.add(stick);
         rod(stick, new T.Vector3(0, 0, 0), new T.Vector3(.5, -.87, .21), .035, dark);
@@ -209,7 +211,7 @@ export function ReplayScene(props: Props) {
         const canvas = document.createElement('canvas'); canvas.width = 64; canvas.height = 64;
         const ctx = canvas.getContext('2d');
         if (ctx) {
-          ctx.fillStyle = track.side === 0 ? '#ffffff' : team.primaryColor; ctx.font = 'bold 46px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.strokeStyle = track.side === 0 ? '#142337' : '#ffffff'; ctx.lineWidth = 6;
+          ctx.fillStyle = colors.numberFill; ctx.font = 'bold 46px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.strokeStyle = colors.numberStroke; ctx.lineWidth = 6;
           const num = String(players[track.id]?.number ?? ''); ctx.strokeText(num, 32, 34); ctx.fillText(num, 32, 34);
           const tex = new T.CanvasTexture(canvas); tex.colorSpace = T.SRGBColorSpace; textures.push(tex);
           const m = new T.MeshBasicMaterial({ map: tex, transparent: true, side: T.DoubleSide }); materials.add(m);

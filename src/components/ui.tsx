@@ -298,12 +298,15 @@ export function Modal({ open, onClose, title, children, width = 'max-w-2xl', cen
         onClose();
       }
     };
+    const back = (e: Event) => { if (modalStack[modalStack.length - 1] === token) { e.preventDefault(); e.stopImmediatePropagation(); onClose(); } };
+    window.addEventListener('khl-back', back);
     window.addEventListener('keydown', h);
     return () => {
       const i = modalStack.indexOf(token);
       if (i >= 0) modalStack.splice(i, 1);
       document.body.style.overflow = prevOverflow;
       window.removeEventListener('keydown', h);
+      window.removeEventListener('khl-back', back);
     };
   }, [open, onClose]);
   if (!open && !shown) return null;

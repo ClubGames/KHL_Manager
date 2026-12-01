@@ -1,3 +1,5 @@
+import { UniformPicker } from './UniformPicker';
+import { dressedTeam } from '../game/uniforms';
 // The menu's games of one's own (no career, saved nowhere): «Буллиты» — a shootout series played on the ice, the
 // manager shooting for his club against the computer's goalie and shooters — and «Товарищеский матч», a whole
 // played match. Two clubs from any installed mod (the online lobby's club picker), then the play screen.
@@ -6,7 +8,7 @@ import { listMods, type ModEntry } from '../game/mods';
 import { GameSim } from '../game/engine';
 import { matchTeam } from '../net/teamPack';
 import type { TeamPack } from '../net/wire';
-import type { Player, Team } from '../types';
+import type { MatchUniforms, Player, Team } from '../types';
 import { cn } from '../utils/cn';
 import { Button, Icon } from './ui';
 import { FullscreenButton } from './FullscreenButton';
@@ -40,6 +42,7 @@ export function QuickPlay({ kind, onClose }: { kind: QuickKind; onClose: () => v
   const [tab, setTab] = useState<'mine' | 'theirs'>('mine');
   /** the manager's side: home shoots first in the shootout */
   const [side, setSide] = useState<0 | 1>(0);
+  const [uniforms, setUniforms] = useState<MatchUniforms | undefined>();
   const [shooters, setShooters] = useState<string[]>([]);
   const [game, setGame] = useState<{ built: Built; n: number } | null>(null);
   useEffect(() => { listMods().then(setEntries, () => setEntries([])); }, []);
@@ -60,8 +63,8 @@ export function QuickPlay({ kind, onClose }: { kind: QuickKind; onClose: () => v
   }, [game, onClose]);
 
   // the club picked: the shooters are its best (the manager may change them), the opponent's tab comes next
-  const pickMine = (p: TeamPack) => { setMine(p); setShooters([]); if (!theirs) setTab('theirs'); };
-  const pickTheirs = (p: TeamPack) => { setTheirs(p); };
+  const pickMine = (p: TeamPack) => { setMine(p); setUniforms(undefined); setShooters([]); if (!theirs) setTab('theirs'); };
+  const pickTheirs = (p: TeamPack) => { setTheirs(p); setUniforms(undefined); };
   const probe = mine && theirs ? quickSim(mine, theirs, side, kind) : null;
   const cands = probe ? probe.sim.shootoutCandidates(side).map((id) => id.slice(2)) : [];
   const pickPlayers = mine ? Object.fromEntries(mine.players.map((p) => [p.id, p])) as Record<string, Player> : {};
@@ -72,7 +75,7 @@ export function QuickPlay({ kind, onClose }: { kind: QuickKind; onClose: () => v
   if (game) {
     const { built } = game;
     return (
-      <PlayMatchCore key={game.n} sim={built.sim} H={built.H} A={built.A} P={built.P} userIdx={built.userIdx} onDone={() => setGame(null)}
+      <PlayMatchCore key={game.n} sim={built.sim} H={dressedTeam(built.H, uniforms?.home)} A={dressedTeam(built.A, uniforms?.away)} P={built.P} userIdx={built.userIdx} onDone={() => setGame(null)}
         standalone={{ kind, onAgain: start, onQuit: () => setGame(null) }} outro={kind === 'match' ? {} : null} />
     );
   }
@@ -115,13 +118,15 @@ export function QuickPlay({ kind, onClose }: { kind: QuickKind; onClose: () => v
         <div className="flex flex-wrap items-center gap-3 mb-3">
           <div className="inline-flex rounded-sm border border-line overflow-hidden text-sm" role="group" aria-label="Площадка">
             {([0, 1] as const).map((sd) => (
-              <button key={sd} type="button" onClick={() => setSide(sd)} aria-pressed={side === sd}
+              <button key={sd} type="button" onClick={() => { setSide(sd); setUniforms(undefined); }} aria-pressed={side === sd}
                 className={cn('px-3 py-1.5', side === sd ? 'bg-ice/15 text-ice' : 'text-muted hover:text-text bg-bg/60')} data-quick-side={sd}>
                 {sd === 0 ? (kind === 'so' ? 'Вы бьёте первыми' : 'Вы дома') : (kind === 'so' ? 'Первым бьёт соперник' : 'Вы в гостях')}
               </button>
             ))}
           </div>
         </div>
+
+        {probe && <UniformPicker value={uniforms} key={`${mine?.hash}-${theirs?.hash}-${side}`} home={probe.H} away={probe.A} onChange={setUniforms} />}
 
         {kind === 'so' && mine && cands.length > 0 && (
           <div className="mb-4"><ShooterPicker candidates={cands} value={value} players={pickPlayers} onChange={setShooters} /></div>

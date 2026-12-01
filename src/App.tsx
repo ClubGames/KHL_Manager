@@ -198,7 +198,7 @@ export default function App() {
   const pickMode = (mode: MatchMode, g: Game) => {
     setChooseGame(null);
     if (mode !== 'quick') { setMatchMode(mode); setMatchGame(g); return; }
-    const run = () => { simulateDay(true); if (getSettings().simOpenReport) setBoxId(g.id); };
+    const run = () => { simulateDay(true, g); if (getSettings().simOpenReport) setBoxId(g.id); };
     const open = s ? blockingTasks(s) : [];
     if (open.length && getSettings().simConfirm) {
       setConfirmState({ title: 'Есть нерешённые задачи', text: `Во входящих: ${open.slice(0, 3).map((t) => t.title).join('; ')}${open.length > 3 ? '…' : ''}. Симулировать матч по текущим звеньям?`, confirmLabel: 'Всё равно продолжить', onYes: run });
@@ -352,9 +352,9 @@ export default function App() {
     <UIContext.Provider value={api}>
       {matchGame ? (
         matchMode === 'play' ? (
-          <PlayMatch key={matchGame.id} game={matchGame} onFinished={() => { setMatchGame(null); setView(s.phase === 'offseason' ? 'offseason' : 'dashboard'); }} />
+          <PlayMatch key={matchGame.id} game={matchGame} onCancel={() => { setMatchGame(null); setChooseGame(null); }} onBack={() => { setMatchGame(null); setChooseGame(matchGame); }} onFinished={() => { setMatchGame(null); setView(s.phase === 'offseason' ? 'offseason' : 'dashboard'); }} />
         ) : (
-          <Match key={matchGame.id} game={matchGame} onFinished={() => { setMatchGame(null); setView(s.phase === 'offseason' ? 'offseason' : 'dashboard'); }} />
+          <Match key={matchGame.id} game={matchGame} onCancel={() => { setMatchGame(null); setChooseGame(null); }} onBack={() => { setMatchGame(null); setChooseGame(matchGame); }} onFinished={() => { setMatchGame(null); setView(s.phase === 'offseason' ? 'offseason' : 'dashboard'); }} />
         )
       ) : (
         <div className="min-h-screen flex land:h-[100dvh] land:min-h-0 land:overflow-hidden">
@@ -532,7 +532,7 @@ export default function App() {
       {teamCardId && <TeamModal key={teamCardId} id={teamCardId} onClose={() => setTeamCardId(null)} />}
       {playerId && <PlayerModal id={playerId} onClose={() => setPlayerId(null)} />}
       {boxId != null && <GameBox gameId={boxId} onClose={() => setBoxId(null)} />}
-      <MatchModeModal game={chooseGame} onClose={() => setChooseGame(null)} onPick={pickMode} />
+      <MatchModeModal key={chooseGame?.id ?? 'closed'} game={chooseGame} onClose={() => setChooseGame(null)} onPick={pickMode} />
       {negId && <NegotiationModal key={negId} id={negId} onClose={() => setNegId(null)} />}
       {savesOpen && (
         <Modal open onClose={() => setSavesOpen(false)} width="max-w-4xl" title={<span className="font-display uppercase tracking-wide">Сохранения</span>}>

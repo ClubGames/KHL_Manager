@@ -1,3 +1,4 @@
+import { dressedTeam } from '../game/uniforms';
 import { useEffect, useMemo, useState } from 'react';
 import type { Game, GameEvent } from '../types';
 import { GoalReplay } from './GoalReplay';
@@ -65,7 +66,7 @@ export function GameBox({ gameId, onClose }: { gameId: number; onClose: () => vo
       e.ice![0].forEach((id) => add(id, 0, false)); e.ice![1].forEach((id) => add(id, 1, false));
       add(e.goalie, e.team === g.home ? 1 : 0, true);
     });
-    return prewarmReplays({ home: s.teams[g.home], away: s.teams[g.away], players: s.players, figures, detail: arenaDetail(resolveReplayQuality(st.replayQuality)) });
+    return prewarmReplays({ home: dressedTeam(s.teams[g.home], g.uniforms?.home), away: dressedTeam(s.teams[g.away], g.uniforms?.away), players: s.players, figures, detail: arenaDetail(resolveReplayQuality(st.replayQuality)) });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gameId]);
   let game: Game | null = null;
@@ -78,8 +79,8 @@ export function GameBox({ gameId, onClose }: { gameId: number; onClose: () => vo
   }
   if (!game) return null;
   const r = game.result;
-  const H = s.teams[game.home];
-  const A = s.teams[game.away];
+  const H = dressedTeam(s.teams[game.home], game.uniforms?.home);
+  const A = dressedTeam(s.teams[game.away], game.uniforms?.away);
   const P = s.players;
   const ser = game.seriesId != null ? s.playoffs?.series.find((x) => x.id === game.seriesId) : null;
   const isUserMatch = game.home === s.userTeamId || game.away === s.userTeamId;

@@ -1,0 +1,61 @@
+// npx tsx scripts/uniforms-test.ts
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { parseRosterText } from '../src/game/roster';
+import { defaultUniform, dressedTeam, parseUniforms, resolveUniform, uniformCacheKey, uniformOptions } from '../src/game/uniforms';
+import { adoptRosterUpdates, createGameState, makeUserSim, commitUserResult, simulateDay, store } from '../src/game/state';
+
+const raw = JSON.parse(readFileSync('scripts/fixtures/test-roster.json', 'utf8'));
+raw.teams[0].uniforms = { home: { jersey: '#123456', helmet: '#234567' }, away: { jersey: '#abcdef' }, alternates: [
+  { id: 'retro', name: 'Ретро', jersey: '#ab1234', trim: '#fedcba', pants: '#112233' },
+  { id: 'night', name: 'Ночная', jersey: '#111111' },
+] };
+const roster = parseRosterText(JSON.stringify(raw));
+const team = roster.teams[0], opponent = roster.teams[1];
+assert.equal(team.uniforms?.alternates?.length, 2);
+assert.equal(resolveUniform(team, 0).jersey, '#123456');
+assert.equal(resolveUniform(team, 1).jersey, '#abcdef');
+assert.equal(resolveUniform(team, 1, 'retro').jersey, '#ab1234');
+assert.equal(resolveUniform(team, 1, 'retro').pants, '#112233');
+assert.equal(resolveUniform(team, 1, 'retro').socks, defaultUniform(team, 1).socks);
+assert.deepEqual(resolveUniform(opponent, 0), defaultUniform(opponent, 0));
+assert.deepEqual(resolveUniform(opponent, 1), defaultUniform(opponent, 1));
+assert.deepEqual(uniformOptions(team).map(x => x.id), ['home', 'away', 'retro', 'night']);
+const warnings: string[] = [];
+const invalid = parseUniforms({ home: { jersey: 'url(evil)', trim: '#abc', glove: null }, alternates: [{ id: 'home' }, { id: 'dup', jersey: '#112233' }, { id: 'dup' }, {}, null] }, s => warnings.push(s));
+assert.equal(invalid?.home?.jersey, undefined);
+assert.equal(invalid?.alternates?.length, 1);
+assert.equal(warnings.length, 7);
+const before = JSON.stringify(team);
+const chosen = resolveUniform(team, 0, 'retro');
+const dressed = dressedTeam(team, chosen);
+assert.equal(resolveUniform(dressed, 0).jersey, '#ab1234');
+assert.notEqual(uniformCacheKey(team, opponent), uniformCacheKey(dressed, opponent));
+assert.equal(JSON.stringify(team), before);
+const s = createGameState(roster, team.id);
+const day = s.schedule.findIndex(games => games.some(g => g.home === team.id || g.away === team.id));
+s.day = day;
+const game = s.schedule[day].find(g => g.home === team.id || g.away === team.id)!;
+const snapshot = JSON.stringify(s);
+const m = makeUserSim(s, game);
+assert.equal(JSON.stringify(s), snapshot, 'preparing a cancellable match mutated the save');
+m.sim.runAll();
+assert.equal(JSON.stringify(s), snapshot, 'uncommitted simulation mutated the save');
+const kits = { home: resolveUniform(s.teams[game.home], 0, 'retro'), away: resolveUniform(s.teams[game.away], 1) };
+store.set(s);
+simulateDay(true, { id: game.id, uniforms: kits });
+assert.deepEqual(store.get()!.schedule[day].find(g => g.id === game.id)!.uniforms, kits);
+const s2 = createGameState(roster, team.id); s2.day = day;
+const g2 = s2.schedule[day].find(g => g.home === team.id || g.away === team.id)!;
+const sim2 = makeUserSim(s2, g2).sim; sim2.runAll();
+store.set(s2); commitUserResult(g2.id, sim2.result(), kits);
+assert.deepEqual(store.get()!.schedule[day].find(g => g.id === g2.id)!.uniforms, kits);
+assert.equal(store.get()!.day, day + 1);
+const copy = structuredClone(s);
+copy.teams[team.id].uniforms = undefined;
+adoptRosterUpdates(copy, roster);
+assert.deepEqual(copy.teams[team.id].uniforms, team.uniforms);
+const legacy = parseRosterText(readFileSync('scripts/fixtures/test-roster.json', 'utf8'));
+adoptRosterUpdates(copy, legacy);
+assert.equal(copy.teams[team.id].uniforms, undefined);
+console.log('✓ mod kits, validation, defaults, alternate selection, cache isolation, roster sync, cancellable preparation and committed snapshots');
