@@ -126,6 +126,22 @@ export class LiveMotion implements LiveMotionLike {
   }
 }
 
+/** Readiness for the draw, not ordinary puck reach. The puck is still in the
+ * official's hand while the centres crouch. Only the nearest eligible skater
+ * from each side takes this stance; wingers and men skating to their spots do not. */
+export function faceoffReadiness(frame: LiveFrame, id: string, speed: number): number {
+  if (!frame.faceoff) return 0;
+  const dot = toWorld(frame.dot ?? frame.puck);
+  const eligible = frame.skaters.filter(p => !p.goalie && !p.box && !p.hop && !(p.fall && p.fall > .05));
+  const me = eligible.find(p => p.id === id);
+  if (!me) return 0;
+  const distance = (p: typeof me) => { const w = toWorld(p.pos); return Math.hypot(w.x - dot.x, w.z - dot.z); };
+  const near = eligible.filter(p => p.side === me.side).sort((a, b) => distance(a) - distance(b) || a.id.localeCompare(b.id))[0];
+  if (near !== me) return 0;
+  const smooth = (t: number) => { const u = Math.max(0, Math.min(1, t)); return u * u * (3 - 2 * u); };
+  return (1 - smooth((distance(me) - 1.1) / .6)) * (1 - smooth((speed - .35) / 1.15));
+}
+
 /** World velocity (m/s along the ice) of the puck at `tau`, from the frames around it. */
 export function puckVelocity(ai: LiveSource, tau: number, dt = 0.06): { x: number; z: number } {
   const a = toWorld(ai.frameAt(tau - dt).puck), b = toWorld(ai.frameAt(tau).puck);
