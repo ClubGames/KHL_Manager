@@ -8,11 +8,11 @@
 </style>
 <header><b>Профили хвата · реальная модель</b>
 <label>Хват <select id="hand"><option value="R">Правый</option><option value="L">Левый</option></select></label>
-<label>Камера <select id="view"><option value="front">Спереди</option><option value="side">Сбоку</option><option value="top">Сверху</option></select></label>
+<label>Камера <select id="view"><option value="front">Спереди</option><option value="side">Сбоку</option><option value="top">Сверху</option><option value="gloves">Кисти крупно</option></select></label>
 <button id="pause">Пауза</button><label>Цикл <input id="time" type="range" min="0" max="4" step=".01" value="0"></label>
 <label><input id="axes" type="checkbox"> Оси перчаток</label><span id="error"></span></header>
 <main></main>
-<footer>Все шесть поз показаны одновременно. Хват и расстояния измеряются после IK, сглаживания и коррекции пересечений. Зазор — расстояние от центра перчатки до древка, не до поверхности пальцев. Оси: красная — вдоль пальцев, зелёная — ось нормали ладони, синяя — поперёк ладони. Прямоугольные перчатки пока не моделируют отдельные пальцы и большой палец.</footer>
+<footer>Все шесть поз показаны одновременно. Хват и расстояния измеряются после IK, сглаживания и коррекции пересечений. Зазор — расстояние от центра перчатки до древка, не до поверхности пальцев. Оси: красная — вдоль пальцев, зелёная — ось нормали ладони, синяя — поперёк ладони. У пальцев и большого пальца по два звена. Их подстройка по поверхности ограничена достижимостью; «потерян контакт» не означает намеренное отпускание.</footer>
 <script type="module">
 import * as T from 'three';
 import { loadPlayerTemplate, PlayerFigure } from '/src/components/playerModel.ts';
@@ -63,14 +63,16 @@ function render() {
   for (const c of cards) {
     pose(c,time);
     const w=c.article.clientWidth,h=c.article.clientHeight;c.renderer.setSize(w,h,false);c.camera.aspect=w/h;
-    const eye=view.value==='side'?[3.7,1.45,.65]:view.value==='top'?[.001,4.6,.6]:[.8,1.6,4.1];
-    c.camera.position.set(...eye);c.camera.up.set(0,1,0);c.camera.lookAt(0,.85,.25);c.camera.updateProjectionMatrix();
+    const eye=view.value==='side'?[3.7,1.45,.65]:view.value==='top'?[.001,4.6,.6]:view.value==='gloves'?[.75,1.22,1.85]:[.8,1.6,4.1];
+    c.camera.position.set(...eye);c.camera.up.set(0,1,0);c.camera.lookAt(0,view.value==='gloves'?1.05:.85,view.value==='gloves'?.4:.25);c.camera.updateProjectionMatrix();
     c.axes.forEach(a=>a.visible=document.querySelector('#axes').checked);
     const f=c.figure, p=sd=>f.root.worldToLocal(f.gloveGrp[sd].children[0].getWorldPosition(new T.Vector3()));
     const [a,b]=[-.5,.5].map(y=>f.root.worldToLocal(new T.Vector3(0,y,0).applyMatrix4(f.shaft.matrixWorld)));
     const top=p(hand.value==='R'?'L':'R'),low=p(hand.value),dir=b.clone().sub(a).normalize();
     const gap=Math.abs(top.clone().sub(low).dot(dir));
-    c.measure.textContent=`Цель ${(f.fitGap*100).toFixed(1)} / факт ${(gap*100).toFixed(1)} см · зазор верх/низ ${(segmentGap(top,top,a,b).distance*100).toFixed(1)}/${(segmentGap(low,low,a,b).distance*100).toFixed(1)} см`;
+    const states={held:'держит',sliding:'скользит',recovering:'возврат',missed:'потерян контакт',free:'отпущена'};
+    const state=states[f.gripContacts[hand.value]?.state]??'—';
+    c.measure.textContent=`Нижняя: ${state} · Цель ${(f.fitGap*100).toFixed(1)} / факт ${(gap*100).toFixed(1)} см · зазор верх/низ ${(segmentGap(top,top,a,b).distance*100).toFixed(1)}/${(segmentGap(low,low,a,b).distance*100).toFixed(1)} см`;
     c.renderer.render(c.scene,c.camera);
   }
 }

@@ -15,15 +15,16 @@ try {
       const p=window.stickGripPreview;
       for(let i=0;i<=210;i++)p.stepTo(i/60);
       p.poseAt(3.5);
-      return p.cards.map(c=>({ mode:c.mode, text:c.measure.textContent, gap:c.figure.fitGap, finite:c.figure.root.position.toArray().every(Number.isFinite) }));
+      return p.cards.map(c=>({ mode:c.mode, text:c.measure.textContent, gap:c.figure.fitGap, state:c.figure.gripContacts[c.figure.lowSd]?.state, finite:c.figure.root.position.toArray().every(Number.isFinite) }));
     });
     assert.ok(values.every(v=>v.finite && !/NaN|Infinity/.test(v.text)), JSON.stringify(values));
+    assert.equal(values.find(v=>v.mode==='oneHanded').state,'free',`${hand}: intentional release state`);
     const free=values.find(v=>v.mode==='oneHanded').text.match(/зазор верх\/низ ([\d.]+)\/([\d.]+)/);
     assert.ok(Number(free[1])<1 && Number(free[2])>15, `${hand}: free hand not fully released: ${free}`);
-    for(const view of ['front','side','top'])await page.selectOption('#view',view);
+    for(const view of ['front','side','top','gloves'])await page.selectOption('#view',view);
     await page.check('#axes'); await page.uncheck('#axes');
     await page.locator('#time').fill('1.48'); await page.locator('#time').dispatchEvent('input');
   }
   assert.deepEqual(errors,[]);
-  console.log('✓ six simultaneous grip poses, both hands, full release/recovery, front/side/top, axes and scrubbing without browser errors');
+  console.log('✓ six simultaneous grip poses, both hands, full release/recovery, front/side/top/glove close-up, release state, axes and scrubbing without browser errors');
 } finally { await browser.close(); }

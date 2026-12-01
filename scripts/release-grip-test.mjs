@@ -54,7 +54,9 @@ try {
         const knee = P('LowerLeg' + sd);
         record('legs', Math.max(.111 - segmentGap(a, b, P('UpperLeg' + sd), knee).distance, .086 - segmentGap(a, b, knee, P('Foot' + sd)).distance), label);
       }
-      record('lowerSeparation', segmentGap(low, low, a, b).distance, label);
+      const separation = segmentGap(low, low, a, b).distance;
+      record('lowerSeparation', separation, label);
+      if (separation > .06) assert.equal(f.gripContacts[hand].state, 'missed', `${label}: lost contact disguised as intentional release`);
       if (rawHeld) record('lowerGrip', segmentGap(low, low, a, b).distance, label);
       if (time > 3.2) record('recoveryGrip', segmentGap(low, low, a, b).distance, label);
       for (const [c, d, radius] of [[P('Hips'), P('Chest'), .17], [P('Chest'), P('Neck'), .15]]) {
@@ -80,7 +82,7 @@ try {
     f.dispose();
   }
   console.log(JSON.stringify({ frames, worst, byKind }, null, 2));
-  for (const [key, bound] of Object.entries({ topGrip: .01, lowerGrip: .18, lowerSeparation: .18, recoveryGrip: .04, shaft: .025, forearm: .04, legs: .02, ice: .005, handJump: .15, elbowJump: .15, shaftTurn: .36 })) {
+  for (const [key, bound] of Object.entries({ topGrip: .01, lowerGrip: .145, lowerSeparation: .145, recoveryGrip: .04, shaft: .025, forearm: .04, legs: .02, ice: .005, handJump: .15, elbowJump: .15, shaftTurn: .36 })) {
     assert.ok((worst[key]?.value ?? 0) < bound, `${key}: ${JSON.stringify(worst[key])}`);
   }
   // Passes must not inherit the more generous transient separation allowed for

@@ -7,7 +7,7 @@ export class ArmMotion {
   private joints = new Map<string, { q: Quaternion; velocity: Vector3 }>();
   private direction = new Quaternion();
   private values = new Map<string, { value: number; velocity: number }>();
-  private points = new Map<string, { value: Vector3; velocity: Vector3 }>();
+  private points = new Map<string, { value: Vector3; velocity: Vector3; target: Vector3 }>();
 
   reset() { this.at = undefined; this.joints.clear(); this.values.clear(); this.points.clear(); }
 
@@ -46,14 +46,20 @@ export class ArmMotion {
     return state.q.clone();
   }
 
-  point(key: string, target: Vector3, seed: Vector3, dt: number): Vector3 {
+  /** Optional moving-contact feed-forward compensates a quarter of damping
+   * lag. It does not bypass the same 60 m/s² / 4.5 m/s limits. Do not predict
+   * unbounded target jumps, and do not advance target history on pause. */
+  point(key: string, target: Vector3, seed: Vector3, dt: number, tracking = false): Vector3 {
     let state = this.points.get(key);
     if (!state || dt < 0) {
-      state = { value: seed.clone(), velocity: new Vector3() }; this.points.set(key, state);
+      state = { value: seed.clone(), velocity: new Vector3(), target: target.clone() }; this.points.set(key, state);
     }
+    const feed = tracking && dt > 0 ? target.clone().sub(state.target).divideScalar(dt) : new Vector3();
+    if (feed.length() > 4.5) feed.setLength(4.5);
+    if (dt !== 0) state.target.copy(target);
     const steps = Math.max(1, Math.ceil(Math.max(0, dt) * 240 - 1e-9)), h = Math.max(0, dt) / steps;
     for (let i = 0; i < steps; i++) {
-      const force = target.clone().sub(state.value).multiplyScalar(1444).addScaledVector(state.velocity, -76);
+      const force = target.clone().sub(state.value).multiplyScalar(1444).addScaledVector(state.velocity, -76).addScaledVector(feed, 76 * .25);
       if (force.length() > 60) force.setLength(60);
       state.velocity.addScaledVector(force, h);
       if (state.velocity.length() > 4.5) state.velocity.setLength(4.5);

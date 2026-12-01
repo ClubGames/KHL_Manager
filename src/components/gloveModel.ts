@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { gloveBox, gloveDigits } from './gloveFingers';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 export type SkaterGlove = {
@@ -7,7 +8,9 @@ export type SkaterGlove = {
   contact: T.Mesh;
   thumb: T.Group;
   fingers: T.Group;
-  setClosure: (closed: number) => void;
+  readonly closure: number;
+  digits: ReturnType<typeof gloveDigits>[];
+  setClosure: (closed: number, shaft?: T.Mesh, dt?: number) => void;
 };
 
 /** In the cancelled-rest hand frame: ±x along fingers, +y back of hand,
@@ -16,7 +19,7 @@ export type SkaterGlove = {
 export function buildSkaterGlove(side: 'L' | 'R', glove: T.Material, cuff: T.Material,
   own: <G extends T.BufferGeometry>(g: G) => G): SkaterGlove {
   const s = side === 'L' ? 1 : -1, root = new T.Group();
-  const box = (w: number, h: number, d: number, x: number, y: number, z: number) => new T.BoxGeometry(w, h, d).translate(s * x, y, z);
+  const box = (w: number, h: number, d: number, x: number, y: number, z: number) => gloveBox(w, h, d).translate(s * x, y, z);
   const joined = (parts: T.BufferGeometry[]) => {
     const result = mergeGeometries(parts)!;
     parts.forEach(p => p.dispose());
@@ -35,38 +38,37 @@ export function buildSkaterGlove(side: 'L' | 'R', glove: T.Material, cuff: T.Mat
   ]), glove);
   contact.name = 'grip-contact'; contact.position.set(s * .1, 0, .01);
   root.add(contact); // Kept first for existing grip/clearance diagnostics.
-  const sleeve = new T.Mesh(own(new T.BoxGeometry(.08, .13, .14)), cuff);
+  const sleeve = new T.Mesh(own(gloveBox(.08, .13, .14)), cuff);
   sleeve.name = 'glove-cuff'; sleeve.position.set(s * -.02, 0, .01); root.add(sleeve);
 
   const thumb = new T.Group(); thumb.name = 'glove-thumb';
   thumb.position.copy(contact.position).add(new T.Vector3(s * -.06, .005, .045));
-  thumb.add(new T.Mesh(joined([
-    box(.026, .034, .052, .018, -.03, 0),
-    box(.028, .025, .05, .037, -.05, 0),
-  ]), glove)); root.add(thumb);
+  root.add(thumb);
   const fingers = new T.Group(); fingers.name = 'glove-fingers';
-  fingers.position.copy(contact.position).add(new T.Vector3(s * .07, .015, 0));
-  fingers.add(new T.Mesh(joined(rows.map(z => box(.072, .025, .026, -.026, -.054, z))), glove));
-  root.add(fingers);
-  return { root, contact, thumb, fingers, setClosure(closed) {
-    const open = 1 - Math.max(0, Math.min(1, closed));
+  fingers.position.copy(contact.position).add(new T.Vector3(s * .07, .015, 0)); root.add(fingers);
+  const digits = [gloveDigits(side, false, fingers, contact, glove, own), gloveDigits(side, true, thumb, contact, glove, own)];
+  let closure = 1;
+  return { root, contact, thumb, fingers, digits, get closure() { return closure; }, setClosure(closed, shaft, dt = -1) {
+    closure = Math.max(0, Math.min(1, closed)); const open = 1 - closure;
     thumb.rotation.z = -s * .55 * open;
     fingers.rotation.z = s * .65 * open;
+    for (const digit of digits) digit.update(closure, shaft, dt);
   } };
+
 }
 
 /** A second, bounded orientation cue after shaft alignment. Keep the fingers
  * near the forearm's approach to the grip (less wrist cock), without picking a
  * global palm-up direction that flips at vertical sticks or for left shots.
  * Degenerate/antipodal cases keep the existing orientation. */
-export function gripPalmRoll(shaft: T.Vector3, fingers: T.Vector3, approach: T.Vector3): number {
+export function gripPalmRoll(shaft: T.Vector3, fingers: T.Vector3, approach: T.Vector3, bias = 0): number {
   const axis = shaft.clone().normalize();
   if (axis.lengthSq() < .5) return 0;
   const project = (v: T.Vector3) => v.clone().addScaledVector(axis, -v.dot(axis));
   const from = project(fingers), to = project(approach);
   const conditioning = Math.min(from.length(), to.length());
   if (conditioning < .25) return 0;
-  from.normalize(); to.normalize();
+  from.normalize(); to.normalize().applyAxisAngle(axis, bias);
   // Do not solve a near-half-turn hand reversal with this small secondary cue.
   const dot = from.dot(to);
   const angle = Math.atan2(from.clone().cross(to).dot(axis), dot);

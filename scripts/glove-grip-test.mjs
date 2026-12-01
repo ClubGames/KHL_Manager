@@ -39,6 +39,10 @@ try {
   const axis = new Vector3(0, 0, 1), fingers = new Vector3(1, 0, 0);
   assert.ok(gripPalmRoll(axis, fingers, new Vector3(1, .5, 0)) > 0);
   assert.ok(gripPalmRoll(axis, fingers, new Vector3(1, -.5, 0)) < 0);
+  assert.ok(gripPalmRoll(axis, fingers, fingers, .035) > 0, 'action bias must affect the second palm cue');
+  const originalRoll = gripPalmRoll(axis, fingers, new Vector3(1, .2, 0), .035);
+  const mirroredRoll = gripPalmRoll(axis, fingers.clone().negate(), new Vector3(-1, .2, 0), -.035);
+  assert.ok(Math.abs(originalRoll + mirroredRoll) < 1e-10, 'palm action bias must mirror, not swap the hands');
   assert.equal(gripPalmRoll(axis, fingers, axis), 0, 'parallel approach has no reliable roll');
   assert.equal(gripPalmRoll(axis, fingers, fingers.clone().negate()), 0, 'never resolve antipodal palms with a half-turn');
   let previous = 0;

@@ -5,6 +5,7 @@ const snapshot = JSON.stringify(STICK_GRIPS);
 assert.deepEqual(sampleStickGrip(), STICK_GRIPS.carry);
 for (const [name, p] of Object.entries(STICK_GRIPS)) {
   assert.ok(p.gap >= GRIP_LIMITS.near && p.gap <= GRIP_LIMITS.far, name);
+  assert.ok(Math.abs(p.topRoll) <= .05 && Math.abs(p.lowRoll) <= .05, name);
   assert.ok(p.lowerWrap >= 0 && p.lowerWrap <= 1, name);
   for (const v of [p.topPole, p.lowPole]) assert.ok(Math.hypot(...v) > .5 && v.every(Number.isFinite), name);
 }
@@ -14,6 +15,7 @@ for (const [kind, profile] of [['wrist', 'wristShot'], ['snap', 'snapShot'], ['s
   let previous = sampleStickGrip({ kind });
   for (let i = 1; i <= 100; i++) {
     const p = sampleStickGrip({ kind, load: i / 100 });
+    assert.ok(Math.abs(p.topRoll - previous.topRoll) < .001 && Math.abs(p.lowRoll - previous.lowRoll) < .001, `${kind}: palm bias snapped`);
     assert.ok(Math.abs(p.gap - previous.gap) < .002, `${kind}: gap snapped`);
     assert.ok(Math.hypot(...p.lowPole.map((v, j) => v - previous.lowPole[j])) < .01, `${kind}: elbow snapped`);
     previous = p;
