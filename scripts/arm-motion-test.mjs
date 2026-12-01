@@ -71,6 +71,25 @@ try {
     assert.ok(Math.abs(previous - 1) < .001);
     assert.ok(point.distanceTo(new Vector3(1, 0, 0)) < .001);
   });
+  test('moving contact feed-forward reduces lag without relaxing speed/acceleration limits', () => {
+    const run = (tracking, fps) => {
+      const m = new ArmMotion(); let p = new Vector3(), previousVelocity = new Vector3();
+      m.point('grip', p, p, m.begin(0), tracking);
+      for (let i = 1; i <= fps * 2; i++) {
+        const target = new Vector3(i / fps, 0, 0), next = m.point('grip', target, p, m.begin(i / fps), tracking);
+        const velocity = next.clone().sub(p).multiplyScalar(fps);
+        assert.ok(velocity.length() < 4.501 && velocity.distanceTo(previousVelocity) * fps < 60.01);
+        p = next; previousVelocity = velocity;
+      }
+      return 2 - p.x;
+    };
+    for (const fps of [30, 60, 120]) assert.ok(run(true, fps) < run(false, fps) * .85);
+    const m = new ArmMotion(), zero = new Vector3();
+    m.point('p', zero, zero, m.begin(0), true);
+    const at = m.point('p', new Vector3(1, 0, 0), zero, m.begin(.1), true);
+    assert.ok(m.point('p', new Vector3(-99, 0, 0), zero, m.begin(.1), true).distanceTo(at) < 1e-12);
+    m.reset(); assert.ok(m.point('p', zero, zero, m.begin(0), true).length() < 1e-12);
+  });
   test('collision feedback discards momentum into the constraint instead of kicking out next frame', () => {
     const motion = new ArmMotion();
     motion.rotation('arm', identity, motion.begin(0));

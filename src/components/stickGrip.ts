@@ -16,22 +16,24 @@ export type StickGripProfile = {
   readonly lowerWrap: number;
   /** How strongly presentation preserves the authored spacing while still sliding for reach. */
   readonly guidance: number;
+  /** Palm roll bias about canonical shaft direction, mirrored once by the rig. */
+  readonly topRoll: number; readonly lowRoll: number;
 };
 /** Reach/safety envelope, NOT the desired gap for every action. */
 export const GRIP_LIMITS = { near: .16, far: .5 } as const;
-const carry: StickGripProfile = { gap: .3, topOffset: [0, 0, 0], topPole: [1, -.6, -.6], lowPole: [-1, -.8, -.3], lowerWrap: 1, guidance: 0 };
+const carry: StickGripProfile = { gap: .3, topOffset: [0, 0, 0], topPole: [1, -.6, -.6], lowPole: [-1, -.8, -.3], lowerWrap: 1, guidance: 0, topRoll: 0, lowRoll: 0 };
 export const STICK_GRIPS: Readonly<Record<StickGripType, StickGripProfile>> = {
   carry,
-  stickhandling: { ...carry, gap: .28, lowPole: [-1, -.72, -.36], lowerWrap: .94 },
-  wristShot: { ...carry, gap: .4, guidance: .7, topPole: [1, -.55, -.62], lowPole: [-1, -.68, -.22] },
-  snapShot: { ...carry, gap: .4, guidance: .7, topPole: [1, -.56, -.6], lowPole: [-1, -.66, -.24] },
-  slapShot: { ...carry, gap: .45, topPole: [1, -.45, -.65], lowPole: [-1, -.55, -.18] },
+  stickhandling: { ...carry, topRoll: .045, lowRoll: -.025, gap: .28, lowPole: [-1, -.72, -.36], lowerWrap: .94 },
+  wristShot: { ...carry, topRoll: -.035, lowRoll: .025, gap: .4, guidance: .7, topPole: [1, -.55, -.62], lowPole: [-1, -.68, -.22] },
+  snapShot: { ...carry, topRoll: -.025, lowRoll: .02, gap: .4, guidance: .7, topPole: [1, -.56, -.6], lowPole: [-1, -.66, -.24] },
+  slapShot: { ...carry, topRoll: .025, lowRoll: -.035, gap: .45, topPole: [1, -.45, -.65], lowPole: [-1, -.55, -.18] },
   // Same hands stay on the stick. Backhand reverses the sweep, not handedness.
-  backhand: { ...carry, gap: .36, topPole: [1, -.61, -.59], lowPole: [-1, -.79, -.31] },
+  backhand: { ...carry, topRoll: .04, lowRoll: -.04, gap: .36, topPole: [1, -.61, -.59], lowPole: [-1, -.79, -.31] },
   pass: { ...carry, lowPole: [-1, -.76, -.28] },
   saucer: { ...carry, lowPole: [-1, -.74, -.26] },
   tip: { ...carry, lowPole: [-1, -.75, -.3] },
-  faceoff: { ...carry, gap: .44, guidance: 1, topPole: [1, -.65, -.55], lowPole: [-1, -.85, -.2] },
+  faceoff: { ...carry, topRoll: -.02, lowRoll: .02, gap: .44, guidance: 1, topPole: [1, -.65, -.55], lowPole: [-1, -.85, -.2] },
   pokeCheck: { ...carry, gap: .24, topOffset: [0, 0, .02], lowPole: [-1, -.6, -.35], lowerWrap: .85 },
   // The free hand is positioned by the existing priority-based arm requests.
   oneHanded: { ...carry, lowerWrap: 0 },
@@ -54,8 +56,9 @@ export function sampleStickGrip(input: StickGripInput = {}): StickGripProfile {
   const blend = (type: StickGripType, amount: number) => {
     const w = unit(amount), p = STICK_GRIPS[type];
     if (w <= 0) return;
+    if (w === 1) { out = { ...p }; return; }
     out = { gap: mix(out.gap, p.gap, w), topOffset: mixV(out.topOffset, p.topOffset, w),
-      topPole: mixV(out.topPole, p.topPole, w), lowPole: mixV(out.lowPole, p.lowPole, w), lowerWrap: mix(out.lowerWrap, p.lowerWrap, w), guidance: mix(out.guidance, p.guidance, w) };
+      topPole: mixV(out.topPole, p.topPole, w), lowPole: mixV(out.lowPole, p.lowPole, w), lowerWrap: mix(out.lowerWrap, p.lowerWrap, w), guidance: mix(out.guidance, p.guidance, w), topRoll: mix(out.topRoll, p.topRoll, w), lowRoll: mix(out.lowRoll, p.lowRoll, w) };
   };
   const action = unit(Math.max(input.load ?? 0, (input.follow ?? 0) * .5));
   blend('stickhandling', (input.handling ?? 0) * (1 - action));

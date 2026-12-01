@@ -322,6 +322,10 @@ export class PlayerFigure {
   private gloveGrp: Partial<Record<'L' | 'R', T.Group>> = {};
   private gloveModel: Partial<Record<'L' | 'R', SkaterGlove>> = {};
   private gloveMotion = new ArmMotion();
+  private handRelease = { L: 0, R: 0 };
+  private handSkin: { mesh: T.SkinnedMesh; indices: (Uint16Array | Uint32Array)[] }[] = [];
+  /** Final geometry diagnostics: a missed intended grip is NOT an intentional release. */
+  readonly gripContacts: Partial<Record<'L' | 'R', { distance: number; state: 'held' | 'sliding' | 'recovering' | 'missed' | 'free' }>> = {};
   private helmet: T.Object3D; private hair: T.Object3D | null = null;
   /** what he has taken off (a fight): bare hands — the fists made with the fingers — and the helmet gone */
   private bareNow = { L: false, R: false, helmet: false };
@@ -358,6 +362,7 @@ export class PlayerFigure {
       const r = this.restRig.get('UpperArm' + sd);
       if (r) this.fold[sd].copy(Z).applyQuaternion(r.quat.clone().invert());
     }
+    if (!kit.goalie && !kit.official) this.coverHandSkin();
     // Gloved fists: the base model's open hands are shrunk inside the gloves.
     this.bones.HandL.scale.setScalar(.6); this.bones.HandR.scale.setScalar(.6);
     this.rig.updateMatrixWorld(true);
@@ -441,6 +446,41 @@ export class PlayerFigure {
   /** The stick in his hands (or not: thrown away after the Cup, the Cup in his hands). */
   private props(on: boolean) { if (this.kit.official) return; this.shaft.visible = this.blade.visible = on; if (this.paddle) this.paddle.visible = on; }
 
+  /** Hide only the source skin triangles under skater gloves. Shrinking an
+   * open GLB hand alone still leaves skin fingers poking out of an articulated
+   * mitten. Per-figure index variants preserve the original hand for fights,
+   * without shader patches, shared-template edits, or extra draw calls. */
+  private coverHandSkin() {
+    this.rig.traverse(o => {
+      const mesh = o as T.SkinnedMesh;
+      if (!mesh.isSkinnedMesh || !/Body_2/.test(mesh.name)) return;
+      const source = mesh.geometry, ids = source.attributes.skinIndex, weights = source.attributes.skinWeight;
+      const sides = mesh.skeleton.bones.map(b => {
+        let p: T.Object3D | null = b;
+        while (p) { if (p.name === 'HandL') return 1; if (p.name === 'HandR') return 2; p = p.parent; }
+        return 0;
+      });
+      const mask = (vertex: number) => {
+        const sums = [0, 0, 0];
+        for (let j = 0; j < 4; j++) sums[sides[ids.getComponent(vertex, j)]] += weights.getComponent(vertex, j);
+        return (sums[1] > .25 ? 1 : 0) | (sums[2] > .25 ? 2 : 0);
+      };
+      const lists: number[][] = [[], [], [], []], count = source.index?.count ?? source.attributes.position.count;
+      for (let i = 0; i < count; i += 3) {
+        const triangle = [0, 1, 2].map(j => source.index ? source.index.getX(i + j) : i + j);
+        const side = triangle.reduce((m, v) => m | mask(v), 0);
+        for (let hidden = 0; hidden < 4; hidden++) if (!(side & hidden)) lists[hidden].push(...triangle);
+      }
+      const geometry = source.clone(); geometry.clearGroups();
+      this.owned.geometries.push(geometry); mesh.geometry = geometry;
+      const ArrayType = source.attributes.position.count > 65535 ? Uint32Array : Uint16Array;
+      const indices = lists.map(list => new ArrayType(list));
+      const index = new T.BufferAttribute(new ArrayType(lists[0].length), 1).setUsage(T.DynamicDrawUsage);
+      index.array.set(indices[3]); geometry.setIndex(index); geometry.setDrawRange(0, indices[3].length);
+      this.handSkin.push({ mesh, indices });
+    });
+  }
+
   /**
    * What a skater has taken off (a fight): a glove off — the bare hand at its own size, the fingers made into a fist;
    * the helmet off — the hair under it. Kept until it is called again (null: all of it back on).
@@ -454,6 +494,11 @@ export class PlayerFigure {
       this.bones['Hand' + sd].scale.setScalar(on ? 1 : .6);
     }
     this.helmet.visible = !H; if (this.hair) this.hair.visible = H;
+    for (const skin of this.handSkin) {
+      const indices = skin.indices[(L ? 0 : 1) | (R ? 0 : 2)], geometry = skin.mesh.geometry;
+      geometry.index!.array.set(indices); geometry.index!.needsUpdate = true;
+      geometry.setDrawRange(0, indices.length);
+    }
     this.bareNow = { L, R, helmet: H };
   }
   /** The fingers curled into fists on the bare hands (after the pose: the arms solved). */
@@ -486,7 +531,7 @@ export class PlayerFigure {
   /**
    * A copy of a piece of his gear where it is now (world transform on the group, pivoting about the piece itself) —
    * to leave on the ice: a glove shaken off, the stick dropped, the helmet pulled off. Shares the materials (the
-   * stick's geometry is its own copy: the figure's shaft bends in place).
+   * stick and articulated glove geometry are copied: their source buffers change in place).
    */
   gearClone(kind: 'gloveL' | 'gloveR' | 'stick' | 'helmet'): T.Group | null {
     const src = kind === 'stick' ? [this.shaft, this.blade] : kind === 'helmet' ? [this.helmet] : [this.gloveGrp[kind === 'gloveL' ? 'L' : 'R']];
@@ -499,8 +544,9 @@ export class PlayerFigure {
     for (const o of src) o!.traverse(c => {
       const mesh = c as T.Mesh;
       if (!mesh.isMesh) return;
-      const copy = new T.Mesh(kind === 'stick' ? mesh.geometry.clone() : mesh.geometry, mesh.material);
-      if (kind === 'stick') copy.userData.ownGeometry = true;
+      const ownGeometry = kind === 'stick' || mesh.geometry.userData.dynamicGlove;
+      const copy = new T.Mesh(ownGeometry ? mesh.geometry.clone() : mesh.geometry, mesh.material);
+      if (ownGeometry) copy.userData.ownGeometry = true;
       new T.Matrix4().multiplyMatrices(inv, mesh.matrixWorld).decompose(copy.position, copy.quaternion, copy.scale);
       copy.castShadow = mesh.castShadow; g.add(copy);
     });
@@ -944,11 +990,12 @@ export class PlayerFigure {
   private resolveArms(now?: number) {
     const reqs = this.armReq; this.armReq = [];
     for (const sd of ['L', 'R'] as const) {
+      this.handRelease[sd] = 0;
       const mine = reqs.filter(r => r.sd === sd).sort((a, b) => b.prio - a.prio);
       if (!mine.length) { this.armSm[sd] = null; continue; }
       const grip = this.root.worldToLocal(this.bones['Hand' + sd].getWorldPosition(new T.Vector3()));
       const at = grip.clone(), pole = mine[0].pole.clone().normalize();
-      for (const r of mine) { at.lerp(r.at, r.w); pole.lerp(r.pole.clone().normalize(), r.w); }
+      for (const r of mine) { this.handRelease[sd] = 1 - (1 - this.handRelease[sd]) * (1 - r.w); at.lerp(r.at, r.w); pole.lerp(r.pole.clone().normalize(), r.w); }
       const off = at.sub(grip), prev = this.armSm[sd], dt = prev && now !== undefined ? now - prev.at : -1;
       if (prev && dt > 0 && dt <= .25) {
         const k = 1 - Math.exp(-dt / .045);
@@ -1057,8 +1104,12 @@ export class PlayerFigure {
       const p = this.root.worldToLocal(model.contact.getWorldPosition(new T.Vector3()));
       const distance = segmentGap(p, p, a, b).distance;
       const on = this.shaft.visible ? 1 - smooth(clamp01((distance - .025) / .1)) : 0;
-      const target = on * (sd === this.lowSd ? this.gripProfile.lowerWrap : 1);
-      model.setClosure(this.gloveMotion.scalar(sd, target, dt, 4));
+      const wrap = sd === this.lowSd ? this.gripProfile.lowerWrap : 1;
+      const intentionalFree = !this.shaft.visible || this.bareNow[sd] || this.handRelease[sd] > .5 || wrap < .2;
+      this.gripContacts[sd] = { distance, state: intentionalFree ? 'free'
+        : distance > .06 ? 'missed' : distance > .025 ? 'recovering' : wrap < .97 ? 'sliding' : 'held' };
+      const target = on * wrap * (1 - this.handRelease[sd]);
+      model.setClosure(this.gloveMotion.scalar(sd, target, dt, 4), this.shaft, dt);
     }
   }
 
@@ -1193,7 +1244,8 @@ export class PlayerFigure {
       // offset and solves the wrist again. Never add an unfiltered final twist.
       const fingers = X.clone().multiplyScalar(sd === 'L' ? 1 : -1)
         .applyQuaternion(restInv).applyQuaternion(hand.getWorldQuaternion(new T.Quaternion()));
-      const roll = gripPalmRoll(tgtDir, fingers, a) * k;
+      const bias = (sd === this.topSd ? this.gripProfile.topRoll : this.gripProfile.lowRoll) * this.hand * sgn;
+      const roll = gripPalmRoll(tgtDir, fingers, a, bias) * k;
       if (Math.abs(roll) > 1e-4) this.rotWorld(hand, tgtDir, roll);
     }
   }
@@ -1802,7 +1854,7 @@ export class PlayerFigure {
     // buffer that can lever a cold cross-body pose upright. Hard guards are unchanged.
     const tracking = (faceoff > .01 || (opts.reachWeight ?? 0) >= .99)
       && (shot === undefined || (kind === 'wrist' && shot < 0)) && !opts.move && !opts.stance;
-    if (this.armClearance) this.presentArms(opts.now, tracking, faceoff); else this.armMotion.reset();
+    if (this.armClearance) this.presentArms(opts.now, tracking, faceoff, shot !== undefined && !opts.move && !opts.stance); else this.armMotion.reset();
     if (fp && fgt > 0) this.fightArms(fp, fgt, crouch, now);
     this.updateGloves(opts.now);
     this.fists();
@@ -1810,7 +1862,7 @@ export class PlayerFigure {
 
   /** Pose builders produce targets. A single temporal pass owns the displayed arms and
    * rigid stick; collision-search branches must never be written straight to the skin. */
-  private presentArms(now?: number, tracking = false, planted = 0) {
+  private presentArms(now?: number, tracking = false, planted = 0, coupled = false) {
     this.root.updateWorldMatrix(true, true);
     const inv = this.root.getWorldQuaternion(new T.Quaternion()).invert();
     const topSd = this.topSd, lowSd = this.lowSd;
@@ -1898,6 +1950,14 @@ export class PlayerFigure {
       if (n.push.lengthSq() < 1e-8) n.push.set(0, 0, 1);
       direction.multiplyScalar(Math.abs(lever)).addScaledVector(n.push.normalize(), (need + .002) * Math.sign(lever)).normalize();
     }
+    // With a playback clock during a shot, steer the spring TARGET toward the two displayed palms.
+    // This is not a hard post-filter projection: the rigid shaft still obeys
+    // temporal limits and the residual collision guard below. Carry/handling
+    // must keep tracking the puck rather than steer toward a lagging glove.
+    const across = top.clone().sub(palm(lowSd));
+    if (coupled && now !== undefined && across.length() > GRIP.near && across.dot(direction) > 0) {
+      direction.lerp(across.normalize(), .5 * holding).normalize();
+    }
     direction = this.armMotion.stick(direction, dt);
     if (direction.y > .01) t = Math.min(t, Math.max(.1, top.y / direction.y));
     // Give the grip a little space before rotating the entire 1.48 m lever. A
@@ -1957,7 +2017,7 @@ export class PlayerFigure {
         : T.MathUtils.clamp(shoulderT, Math.max(0, t - GRIP.far), Math.max(0, t - GRIP.near));
       const contact = base.clone().addScaledVector(direction, gripT);
       const command = wrist.clone().add(contact.sub(palmNow).multiplyScalar(holding));
-      const target = this.armMotion.point('lower-contact', command, wrist, dt);
+      const target = this.armMotion.point('lower-contact', command, wrist, dt, coupled);
       const bend = armBend(sh, target, sh.distanceTo(elbow), elbow.distanceTo(wrist), elbow.clone().sub(sh), caps, this.presentedElbow[lowSd], 32, dt > 0 ? 12 * dt : Math.PI);
       if (bend.depth < .025 && sh.distanceTo(target) < this.armLen * 1.02) {
         apply(lowSd, target, bend.pole);
