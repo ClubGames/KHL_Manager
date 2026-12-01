@@ -1,3 +1,4 @@
+import { replayReception } from './stickReception';
 import { advanceReplay, goalImpact, replayPoseSteps } from './replayPlayback';
 import { resolveUniform } from '../game/uniforms';
 import { useEffect, useRef, useState, type MutableRefObject, type ReactNode } from 'react';
@@ -290,7 +291,7 @@ export function ReplayScene(props: Props) {
         // Who has the puck on his stick: the skater whose blade zone is closest to it cups it with the blade;
         // others close by only reach toward it (a poke), so two blades never sit on one puck.
         let carrierW = 0;
-        const poses: { figure: PlayerFigure; args: [number, number, number | undefined, number, number, T.Vector3 | null, number]; kind?: ReleaseKind; deke: number; gait?: Gait; style?: SkateStyle }[] = [];
+        const poses: { figure: PlayerFigure; args: [number, number, number | undefined, number, number, T.Vector3 | null, number]; kind?: ReleaseKind; receive: number; deke: number; gait?: Gait; style?: SkateStyle }[] = [];
         actors.forEach(({ track, group, legs, stick, torso, glove, distance }, index) => {
           const pos = sampleSmooth(track.keys, time), w = toWorld(pos);
           group.position.set(w.x, 0, w.z); group.rotation.set(0, 0, 0); group.scale.set(1, 1, 1);
@@ -378,7 +379,7 @@ export function ReplayScene(props: Props) {
               stepGait(gait, { speed: v, prevSpeed: v0, fwd: vx * ch - vz * sh, lat: -vx * sh - vz * ch, turn: v > 1 && v0 > 1 ? angleDiff(h0, h1) * 30 : 0, carrier: carrierAt(plan, time)?.id === track.id, busy: shot !== undefined || cheer > 0 }, 1 / 30);
               q0 = q1; q1 = q2; v0 = v;
             }
-            poses.push({ figure, args: [phase, amp, shot, cheer, bank, reach, reachWeight], kind: rel?.rel.kind, deke: deke && deke.id === track.id ? deke.offset : 0, gait, style });
+            poses.push({ figure, args: [phase, amp, shot, cheer, bank, reach, reachWeight], kind: rel?.rel.kind, receive: replayReception(clip, plan, track.id, time), deke: deke && deke.id === track.id ? deke.offset : 0, gait, style });
             return;
           }
           group.position.y = Math.abs(Math.sin(time * 65 + index)) * .045 * (time < clip.goal ? 1 : .3);
@@ -390,8 +391,8 @@ export function ReplayScene(props: Props) {
             group.rotation.z = time > clip.goal ? Math.sin((time - clip.goal) * 10) * .08 : 0;
           }
         });
-        for (const { figure, args: [phase, amp, shot, cheer, bank, reach, w], kind, deke: dk, gait, style } of poses) {
-          figure.skate(phase, amp, shot, cheer, { bank, reach, reachWeight: w >= carrierW - 1e-6 ? w : w * .35, kind, deke: dk, gait, style, now: time * clip.duration });
+        for (const { figure, args: [phase, amp, shot, cheer, bank, reach, w], kind, receive, deke: dk, gait, style } of poses) {
+          figure.skate(phase, amp, shot, cheer, { bank, reach, reachWeight: w >= carrierW - 1e-6 ? w : w * .35, receive, kind, deke: dk, gait, style, now: time * clip.duration });
         }
         if (!drawFrame) return;
         const attr = trailGeometry.getAttribute('position');

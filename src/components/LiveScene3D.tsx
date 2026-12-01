@@ -1,3 +1,4 @@
+import { liveReception } from './stickReception';
 import { uniformCacheKey } from '../game/uniforms';
 import { useEffect, useRef, useState } from 'react';
 import * as T from 'three';
@@ -1141,7 +1142,7 @@ export function LiveScene3D(props: Props) {
           }
           const bareStick = gear.has(`${p.id}:stick`);
           a.figure.setBare({ gloves: [gear.has(`${p.id}:gloveL`), gear.has(`${p.id}:gloveR`)], helmet: gear.has(`${p.id}:helmet`) });
-          poses.push({ fighter: fightOpt ? { a, fp: fightOpt } : undefined, figure: a.figure, args: [a.phase, amp * (1 - fall), shot, cheer, { noStick: bareStick || undefined, fight: fightOpt, bank, faceoff, reach, reachWeight, jolt: a.jolt && a.jolt.k > .01 ? a.jolt : null, threat, tight, fallReach, kind: rel?.rel.kind, deke: p.deke, check: p.check, poke: p.poke, move: p.move, moveT: p.moveT, stagger: p.stagger, down: fall, pitch: laid ? pitch : undefined, pitchLift: laid ? a.group.position.y : undefined, fall: fall > 0 && !laid ? { ...ft.st, kind: fk, side: fs } : undefined, gait, style: a.style, pump, kneel, t: tau - (goal?.tau ?? 0), stance: p.stance, stanceT: p.stanceT, handle: p.handle, now: tau }], w: reachWeight, carrier: f.carrier === p.id, down: fall > 0 ? { a, fall, st: ft.st, dive: diving } : undefined });
+          poses.push({ fighter: fightOpt ? { a, fp: fightOpt } : undefined, figure: a.figure, args: [a.phase, amp * (1 - fall), shot, cheer, { noStick: bareStick || undefined, fight: fightOpt, bank, faceoff, receive: liveReception(ai, p.id, tau), reach, reachWeight, jolt: a.jolt && a.jolt.k > .01 ? a.jolt : null, threat, tight, fallReach, kind: rel?.rel.kind, deke: p.deke, check: p.check, poke: p.poke, move: p.move, moveT: p.moveT, stagger: p.stagger, down: fall, pitch: laid ? pitch : undefined, pitchLift: laid ? a.group.position.y : undefined, fall: fall > 0 && !laid ? { ...ft.st, kind: fk, side: fs } : undefined, gait, style: a.style, pump, kneel, t: tau - (goal?.tau ?? 0), stance: p.stance, stanceT: p.stanceT, handle: p.handle, now: tau }], w: reachWeight, carrier: f.carrier === p.id, down: fall > 0 ? { a, fall, st: ft.st, dive: diving } : undefined });
         }
         let blade: { x: number; z: number; w: number } | null = null;
         for (const { figure, args, w, carrier, down, fighter } of poses) {
