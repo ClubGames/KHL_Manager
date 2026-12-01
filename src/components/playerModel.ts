@@ -14,6 +14,7 @@ import { NO_GAIT, type Gait, type SkateStyle } from './skateGait';
 import { BLADE, bakeColors, bladeGeometry, shaftGeometry, stickLook } from './stickModel';
 import { armBend, segmentGap } from './limbClearance';
 import { ArmMotion } from './armMotion';
+import { buildSkaterGlove, gripPalmRoll, type SkaterGlove } from './gloveModel';
 import { GRIP_LIMITS as GRIP, STICK_GRIPS, sampleStickGrip, type StickGripProfile } from './stickGrip';
 
 /**
@@ -319,6 +320,8 @@ export class PlayerFigure {
   private elbowN: Record<'L' | 'R', T.Vector3 | null> = { L: null, R: null };
   /** a skater's gloves (each on its hand), his helmet and the hair under it (shown with the helmet off) */
   private gloveGrp: Partial<Record<'L' | 'R', T.Group>> = {};
+  private gloveModel: Partial<Record<'L' | 'R', SkaterGlove>> = {};
+  private gloveMotion = new ArmMotion();
   private helmet: T.Object3D; private hair: T.Object3D | null = null;
   /** what he has taken off (a fight): bare hands — the fists made with the fingers — and the helmet gone */
   private bareNow = { L: false, R: false, helmet: false };
@@ -381,7 +384,10 @@ export class PlayerFigure {
       if (kit.goalie && side === gloveSide) { part(hand, new T.SphereGeometry(.13, 10, 8), glove, s * .09, 0, .02).scale.set(1.15, .72, 1.25); part(hand, new T.BoxGeometry(.1, .13, .15), trim, s * -.01, 0, .01); }
       else if (kit.goalie) { part(hand, new T.BoxGeometry(.28, .2, .035), glove, s * .08, .02, -.07); part(hand, new T.BoxGeometry(.12, .1, .12), glove, s * .03, 0, 0); }
       else if (kit.official) part(hand, new T.BoxGeometry(.12, .09, .1), glove, s * .07, 0, .01); // thin gloves
-      else { const gg = new T.Group(); hand.add(gg); this.gloveGrp[side] = gg; part(gg, new T.BoxGeometry(.19, .11, .12), glove, s * .1, 0, .01); part(gg, new T.BoxGeometry(.08, .13, .14), trim, s * -.02, 0, .01); }
+      else {
+        const model = buildSkaterGlove(side, glove, trim, geo);
+        this.gloveModel[side] = model; this.gloveGrp[side] = model.root; hand.add(model.root);
+      }
       const foot = holder('Foot' + side);
       part(foot, new T.BoxGeometry(.018, .04, .32), steel, 0, -LIFT * .55, .115);
       part(foot, new T.BoxGeometry(.06, .025, .26), black, 0, -LIFT * .2, .115);
@@ -429,7 +435,7 @@ export class PlayerFigure {
   }
 
   /** Discard filtered presentation motion when scrubbing to an unrelated pose. */
-  resetMotion() { this.armMotion.reset(); this.carryMotion.reset(); }
+  resetMotion() { this.armMotion.reset(); this.carryMotion.reset(); this.gloveMotion.reset(); }
 
   private reset() { this.restLocal.forEach((q, bone) => bone.quaternion.copy(q)); this.flex = 0; this.fitGap = STICK_GRIPS.carry.gap; this.gripProfile = STICK_GRIPS.carry; this.rig.rotation.set(0, 0, 0); }
   /** The stick in his hands (or not: thrown away after the Cup, the Cup in his hands). */
@@ -1038,6 +1044,24 @@ export class PlayerFigure {
   /** Mirror a character-space point across the body (left ↔ right) for a figure of the other hand. */
   private mir(v: T.Vector3) { if (this.hand < 0) v.x = -v.x; return v; }
 
+  /** Cosmetic articulation follows final contact, not the unsmoothed IK target.
+   * Anchors/shaft and bone transforms are never moved by closing the glove. */
+  private updateGloves(now?: number) {
+    if (this.kit.goalie || this.kit.official) return;
+    this.root.updateWorldMatrix(true, true);
+    const a = this.root.worldToLocal(new T.Vector3(0, -.5, 0).applyMatrix4(this.shaft.matrixWorld));
+    const b = this.root.worldToLocal(new T.Vector3(0, .5, 0).applyMatrix4(this.shaft.matrixWorld));
+    const dt = this.gloveMotion.begin(now);
+    for (const sd of ['L', 'R'] as const) {
+      const model = this.gloveModel[sd]; if (!model) continue;
+      const p = this.root.worldToLocal(model.contact.getWorldPosition(new T.Vector3()));
+      const distance = segmentGap(p, p, a, b).distance;
+      const on = this.shaft.visible ? 1 - smooth(clamp01((distance - .025) / .1)) : 0;
+      const target = on * (sd === this.lowSd ? this.gripProfile.lowerWrap : 1);
+      model.setClosure(this.gloveMotion.scalar(sd, target, dt, 4));
+    }
+  }
+
   /**
    * Both hands on the stick: the top hand on the knob (or choked down the shaft), the other one lower down (sides swap
    * with the hand) — each where its arm gets (fitStick), the gloves wrapped round the shaft; the bottom hand off it,
@@ -1159,9 +1183,19 @@ export class PlayerFigure {
     // the wrist: the rest of the way (the least turn that puts the grip along the shaft)
     const g1 = gripAxis(), tgt = tgtDir;
     const ang = g1.angleTo(tgt);
-    if (ang < 1e-3) return;
-    const ax = g1.clone().cross(tgt).normalize();
-    this.rotWorld(hand, ax, Math.min(ang, 1.4) * k);
+    if (ang >= 1e-3) {
+      const ax = g1.clone().cross(tgt).normalize();
+      this.rotWorld(hand, ax, Math.min(ang, 1.4) * k);
+    }
+    if (pass === 0 && this.armClearance) {
+      // Shaft alignment leaves rotation ABOUT that shaft unspecified. Use the
+      // forearm approach as the second cue, before holdOn measures the palm
+      // offset and solves the wrist again. Never add an unfiltered final twist.
+      const fingers = X.clone().multiplyScalar(sd === 'L' ? 1 : -1)
+        .applyQuaternion(restInv).applyQuaternion(hand.getWorldQuaternion(new T.Quaternion()));
+      const roll = gripPalmRoll(tgtDir, fingers, a) * k;
+      if (Math.abs(roll) > 1e-4) this.rotWorld(hand, tgtDir, roll);
+    }
   }
   /** A bone turned by `angle` about a world axis (its children with it). */
   private rotWorld(bone: T.Object3D, axisW: T.Vector3, angle: number) {
@@ -1770,6 +1804,7 @@ export class PlayerFigure {
       && (shot === undefined || (kind === 'wrist' && shot < 0)) && !opts.move && !opts.stance;
     if (this.armClearance) this.presentArms(opts.now, tracking, faceoff); else this.armMotion.reset();
     if (fp && fgt > 0) this.fightArms(fp, fgt, crouch, now);
+    this.updateGloves(opts.now);
     this.fists();
   }
 
