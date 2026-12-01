@@ -431,19 +431,28 @@ test('a played period followed by simulated ones (the manager hands the rest of 
 });
 
 test('a short period: the faceoff button skips the walk-up to the dot; without it the men skate there', () => {
-  type Fo = { mode: string; tau: number; fo: { gather: boolean; spots: Map<string, { x: number; y: number }> } | null; agents: Map<string, { x: number; y: number; on: string }> };
+  type Fo = { mode: string; tau: number; fo: { gather: boolean; spots: Map<string, { x: number; y: number }> } | null; agents: Map<string, { x: number; y: number; on: string }>; setupFaceoff: (dot: { x: number; y: number }, icing: null) => void };
   const gathers = (skip: boolean) => {
-    const k = make(0, { periodMinutes: 5, userSide: 0 }), p = k as unknown as Fo;
-    const out: number[] = []; let t0 = -1;
-    for (let i = 0; i < 60 * 60 * 5 && !k.ended; i++) {
-      k.advance(1 / 60, { ...NO_PAD, faceoff: skip && p.mode === 'faceoff' && !!p.fo?.gather && i % 2 === 0 });
-      if (p.mode === 'faceoff' && p.fo?.gather && t0 < 0) t0 = p.tau;
-      if (t0 >= 0 && (p.mode !== 'faceoff' || !p.fo?.gather)) {
-        out.push(p.tau - t0); t0 = -1;
-        if (p.fo) for (const [id, sp] of p.fo.spots) { const a = p.agents.get(id)!; if (a.on === 'ice') assert.ok(Math.hypot(a.x - sp.x, a.y - sp.y) < 1.3, 'set at his place'); }
+    const out: number[] = [];
+    // Exercise walk-up/skip directly at three real dots. Counting incidental
+    // whistles in five minutes couples this input test to skating/AI balance and
+    // can produce no samples at all when the game happens to stay in play.
+    for (const dot of [{ x: 10.2, y: 7.8 }, { x: 49.8, y: 22.2 }, { x: 38.14, y: 7.8 }]) {
+      const k = make(0, { periodMinutes: 5, userSide: 0 }), p = k as unknown as Fo;
+      p.setupFaceoff(dot, null);
+      assert.ok(p.fo?.gather, 'a whistle starts the walk-up');
+      const start = p.tau;
+      for (let i = 0; i < 60 * 30 && p.fo?.gather; i++) {
+        k.advance(1 / 60, { ...NO_PAD, faceoff: skip && i % 2 === 0 });
+      }
+      assert.ok(p.fo && !p.fo.gather, 'the players reach their places within 30 seconds');
+      out.push(p.tau - start);
+      for (const [id, sp] of p.fo.spots) {
+        const a = p.agents.get(id)!;
+        if (a.on === 'ice') assert.ok(Math.hypot(a.x - sp.x, a.y - sp.y) < 1.3, 'set at his place');
       }
     }
-    return out.slice(1);
+    return out;
   };
   const slow = gathers(false), fast = gathers(true);
   assert.ok(slow.length >= 3 && fast.length >= 3, `${slow.length} / ${fast.length} faceoffs`);

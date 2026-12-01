@@ -250,6 +250,9 @@ export function Match({ game, onFinished }: { game: Game; onFinished: () => void
         const rate = speed * paceRef.current;
         tauRef.current = Math.min(tauRef.current + dt * (ticker.slow ? Math.min(rate, 1) : rate), ai.ended ? ai.lastTau : Infinity);
         ai.ensure(tauRef.current);
+        // ensure() can discover the end on this very tick. Clamp again so a
+        // view without look-ahead cannot overshoot the final presentation frame.
+        if (ai.ended) tauRef.current = Math.min(tauRef.current, ai.lastTau);
         // The game clock comes from the rink: it stands still from every whistle until the puck is dropped.
         clockRef.current = Math.max(clockRef.current, ai.clockAt(tauRef.current));
         if (ai.ended && tauRef.current >= ai.lastTau) clockRef.current = playEnd.current;

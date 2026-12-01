@@ -30,6 +30,7 @@ export interface SteerResult { dvx: number; dvy: number; stop: boolean }
  * `stop` tells the caller he is in a hard stop (wanting to go back, or to stand, at speed).
  */
 export function steer(vx: number, vy: number, wx: number, wy: number, dt: number, o: SteerOpts): SteerResult {
+  if (!(dt > 0) || !(o.acc > 0)) return { dvx: 0, dvy: 0, stop: false };
   let dvx = wx - vx, dvy = wy - vy;
   const sp = Math.hypot(vx, vy), dl = Math.hypot(dvx, dvy);
   if (dl < 1e-9) return { dvx: 0, dvy: 0, stop: false };
@@ -45,7 +46,10 @@ export function steer(vx: number, vy: number, wx: number, wy: number, dt: number
   let along = dvx * tx + dvy * ty, across = -dvx * ty + dvy * tx;
   const wsp = Math.hypot(wx, wy), dot = wx * tx + wy * ty;
   // a hard stop: at speed wanting to stand, or to go more than ~105° away from where he is going
-  const stop = sp > 3 && (wsp < 0.8 || dot < -0.26 * wsp);
+  // Keep braking through walking speed when reversing. Previously the stop
+  // switched off below 3 m/s, then the carve branch accelerated him forward again:
+  // a held opposite input oscillated around 3 m/s and could never reverse him.
+  const stop = (sp > 3 && wsp < 0.8) || dot < -0.26 * wsp;
   // carving: he turns on his edges without giving up speed — along the blades only the change of speed he wants
   // (a sharp turn still scrubs some speed: `scrub` 0 — none, 1 — all he would lose going straight for the new line)
   if (!stop) { const sc = o.scrub ?? 0; along = (1 - sc) * (wsp - sp) + sc * along; }
@@ -58,5 +62,25 @@ export function steer(vx: number, vy: number, wx: number, wy: number, dt: number
   const e = Math.hypot(along / limA, across / limN);
   if (e > 1) { along /= e; across /= e; }
   dvx = along * tx - across * ty; dvy = along * ty + across * tx;
+  // The lateral edge force changes direction, it does not provide free energy.
+  // Euler-adding a perpendicular dv otherwise increases speed on every turn,
+  // especially at the watched rink's 10 Hz physics tick.
+  const nx = vx + dvx, ny = vy + dvy, next = Math.hypot(nx, ny);
+  const maxSpeed = sp + Math.max(0, Math.min(wsp - sp, limA));
+  if (next > maxSpeed && next > 0) {
+    dvx = nx * maxSpeed / next - vx; dvy = ny * maxSpeed / next - vy;
+  }
   return { dvx, dvy, stop };
+}
+
+/** Stick centred: glide on the blades, do not perform an automatic hockey stop.
+ * Constant blade drag + speed-dependent drag, integrated analytically so releasing
+ * the control feels the same at any tick rate. An opposing input still brakes via steer. */
+export function coast(vx: number, vy: number, dt: number) {
+  const speed = Math.hypot(vx, vy);
+  if (!(dt > 0) || speed < 1e-9) return { dvx: 0, dvy: 0 };
+  const bladeDrag = .35, airDrag = .06;
+  const next = Math.max(0, (speed + bladeDrag / airDrag) * Math.exp(-airDrag * dt) - bladeDrag / airDrag);
+  const factor = next / speed - 1;
+  return { dvx: vx * factor, dvy: vy * factor };
 }

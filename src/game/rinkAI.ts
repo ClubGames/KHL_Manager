@@ -1,5 +1,6 @@
 import { EJECT_END } from './penalties';
 import { steer } from './skating';
+import { carryOffset, bladePoint } from './stickHandling';
 import type { AttackStyle, ForecheckStyle, GameEvent, Player, Team } from '../types';
 import type { FoulMove, Key, LiveFrame, ReplayClip, Track } from './rinkPlayback';
 import { FOUL_MOVE_DUR, foulMove } from './rinkPlayback';
@@ -1556,10 +1557,11 @@ export class RinkAI {
   /** The blade: a stick length in front of him; in a deke it swings the puck out to the side he goes. */
   private blade(a: Agent): V2 {
     if (a.goalie) return { x: a.x, y: a.y };
-    let x = a.x + a.fx * 0.75, y = a.y + a.fy * 0.75;
+    const hand = this.players[a.id]?.hand === 'L' ? -1 : 1;
+    const carry = carryOffset(hand, this.g, Math.hypot(a.vx, a.vy), a.id.length);
     const k = a.deke;
-    if (k && this.g < k.until) { const off = Math.sin(clamp((this.g - k.t0) / (k.until - k.t0), 0, 1) * Math.PI) * 0.5 * k.s; x -= a.fy * off; y += a.fx * off; }
-    return { x, y };
+    if (k && this.g < k.until) carry.lateral += Math.sin(clamp((this.g - k.t0) / (k.until - k.t0), 0, 1) * Math.PI) * .5 * k.s;
+    return bladePoint(a.x, a.y, Math.atan2(a.fy, a.fx), carry.forward, carry.lateral);
   }
   private legTarget(leg: Leg): V2 { return leg.aim ?? (isAgent(leg.to) ? this.blade(leg.to) : leg.to); }
   /**
@@ -1605,6 +1607,15 @@ export class RinkAI {
     const ox = p.x, oy = p.y;
     if (p.carrier) {
       const b = this.blade(p.carrier);
+      // After a turn the carried blade can leave the zone before the body does.
+      // Keep it outside on re-entry while teammates tag up; freezing only the
+      // carrier's skates does not prevent his longer, lateral stick entering first.
+      const c = p.carrier, side = c.side;
+      if (!this.zoneIn[side] && (this.early?.a.side !== side || !this.offsideRoom())
+        && this.skaters(side).some(m => m !== c && loc(side, m).x > OPP_BLUE)) {
+        const local = loc(side, b);
+        if (local.x > OPP_BLUE - .05) { local.x = OPP_BLUE - .05; Object.assign(b, loc(side, local)); }
+      }
       // the blade cannot reach through the cage: the puck stays on the outside of the net
       for (const c of CAGES) if (inBox(b, c, 0.06)) {
         const pen = [b.x - (c.x0 - 0.06), c.x1 + 0.06 - b.x, b.y - (c.y0 - 0.06), c.y1 + 0.06 - b.y], k = pen.indexOf(Math.min(...pen));
