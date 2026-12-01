@@ -117,10 +117,12 @@ export function gloveDigits(side: 'L' | 'R', thumb: boolean, group: T.Group, con
     }
     // Small local contact corrections have their own bounded follow. They must
     // not snap when a ray starts/stops hitting at the edge of the workspace.
+    // 20 ms follows fast passing wrists without the old visible pad lag; the
+    // same 0.45 m/s cap still bounds each fixed-length fingertip correction.
     for (const digit of digits) {
       if (dt < 0) digit.filteredTip.copy(digit.tip);
       else if (dt > 0) {
-        const delta = digit.tip.clone().sub(digit.filteredTip).multiplyScalar(1 - Math.exp(-dt / .035));
+        const delta = digit.tip.clone().sub(digit.filteredTip).multiplyScalar(1 - Math.exp(-dt / .02));
         if (delta.length() > .45 * dt) delta.setLength(.45 * dt);
         digit.filteredTip.add(delta);
       }

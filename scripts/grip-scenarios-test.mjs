@@ -23,6 +23,7 @@ try {
         const contact = palm(sd), w = P('Hand' + sd), elbow = P('LowerArm' + sd), q = f.bones['Hand' + sd].getWorldQuaternion(new Quaternion());
         const free = mode === 'oneHanded' && sd === hand;
         if (!free) {
+          record('wristBend', contact.clone().sub(w).angleTo(w.clone().sub(elbow)), label + '/' + sd);
           record('palmGap', segmentGap(contact, contact, a, b).distance, label + '/' + sd);
           const channel = new Vector3(0, 0, 1).transformDirection(f.gloveModel[sd].contact.matrixWorld);
           record(mode === 'oneHanded' ? 'oneHandChannel' : 'channel', Math.acos(Math.min(1, Math.abs(channel.dot(new Vector3(0, 1, 0).transformDirection(f.shaft.matrixWorld))))), label + '/' + sd);
@@ -53,6 +54,6 @@ try {
     f.dispose();
   }
   console.log(JSON.stringify({ frames, worst }, null, 2));
-  for (const [key, limit] of Object.entries({ palmGap: .001, channel: .001, oneHandChannel: .005, forearm: .04, upperArm: .06, shaft: .025, handSpeed: 4.6, elbowSpeed: 4.6, gloveSpeed: 16.01, shaftSpeed: 10.01 })) assert.ok((worst[key]?.value ?? 0) < limit, `${key}: ${JSON.stringify(worst[key])}`);
+  for (const [key, limit] of Object.entries({ wristBend: 1.5, palmGap: .001, channel: .001, oneHandChannel: .005, forearm: .04, upperArm: .06, shaft: .025, handSpeed: 4.6, elbowSpeed: 4.6, gloveSpeed: 16.01, shaftSpeed: 10.01 })) assert.ok((worst[key]?.value ?? 0) < limit, `${key}: ${JSON.stringify(worst[key])}`);
   console.log('✓ ten real-rig action profiles, both hands, transformed parent, 30/60/120 FPS, pause and seek');
 } finally { await fixture.close(); }

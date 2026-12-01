@@ -17,7 +17,7 @@ import { armBend, segmentGap } from './limbClearance';
 import { ArmMotion } from './armMotion';
 import { solveGripContact, type GripContactFrame, type GripArm } from './gripContact';
 import { buildSkaterGlove, gripPalmRoll, type SkaterGlove } from './gloveModel';
-import { GRIP_LIMITS as GRIP, STICK_GRIPS, sampleStickGrip, type StickGripProfile } from './stickGrip';
+import { GRIP_LIMITS as GRIP, STICK_GRIPS, sampleStickGrip, pressureProtection, type StickGripProfile } from './stickGrip';
 
 /**
  * Rigged 3D hockey players for the goal replay. One skinned template is loaded once and cloned per
@@ -1137,7 +1137,7 @@ export class PlayerFigure {
       const wrap = sd === this.lowSd ? this.gripProfile.lowerWrap : 1;
       const intentionalFree = !this.shaft.visible || this.bareNow[sd] || this.handRelease[sd] > .5 || wrap < .2;
       this.gripContacts[sd] = { distance, state: intentionalFree ? 'free'
-        : this.gripRegrip && distance > .025 ? 'recovering' : distance > .06 ? 'missed' : distance > .025 ? 'recovering' : wrap < .97 ? 'sliding' : 'held' };
+        : this.gripRegrip && distance > .001 ? 'recovering' : distance > .06 ? 'missed' : distance > .025 ? 'recovering' : wrap < .97 ? 'sliding' : 'held' };
       const target = on * wrap * (1 - this.handRelease[sd]);
       model.setClosure(this.gloveMotion.scalar(sd, target, dt, 4), this.shaft, dt);
     }
@@ -1391,11 +1391,14 @@ export class PlayerFigure {
     // cocked; calling for the puck — the blade tapping the ice; vision — wide, the stick out in front; hustle — leaning
     // into a burst; the manager's stickhandling turns the shoulders with the puck
     const stw = smooth(clamp01(opts.stanceT ?? 0)), st = opts.stance;
-    const prot = st === 'protect' ? stw : 0;
     // where the checker is: his side (character x, + = his left) and how far behind; the side in the right-shot frame
     // (eased over time: the nearest checker changes from one man to another in a frame, and the puck's side, the body
     // and the barring arm all jumped with it)
     const thE = this.easeThreat(opts.threat, opts.now), thr = thE?.v ?? null, thK = thE?.k ?? 0;
+    const automaticProtection = !st && !opts.move && shot === undefined && !cheer && !(opts.faceoff && opts.faceoff > 0)
+      && (opts.reachWeight ?? 0) >= .99 ? pressureProtection(thr) * thK : 0;
+    const carryDt = this.carryMotion.begin(opts.now);
+    const prot = this.carryMotion.scalar('protection', st === 'protect' ? stw : automaticProtection, carryDt, 4);
     const thrD = thr ? Math.hypot(thr.x, thr.z) || 1 : 1, tSide = thr ? thr.x / thrD : 0, tNear = thr ? thK * (1 - smooth((thrD - 1.1) / 1.8)) : 0;
     const tSideR = tSide * m, tSgn = Math.sign(tSideR) || 1, tLat = smooth(clamp01(Math.abs(tSide) / .6)) * thK, pDir = thr ? prot * thK : 0;
     const armBar = pDir * tLat * tNear;
@@ -1433,7 +1436,6 @@ export class PlayerFigure {
     // target in one tick. Ease the shoulders, not the physical puck position.
     // Special poses own the whole body; never carry stale momentum into a fall.
     if (!this.armClearance) this.carryMotion.reset();
-    const carryDt = this.carryMotion.begin(opts.now);
     // The draw lowers hips and shoulders together. Ease into/out of the full
     // stance; ordinary carry lean must not stack on top when the puck drops.
     const faceoff = this.armClearance ? this.carryMotion.scalar('faceoff', smooth(clamp01(opts.faceoff ?? 0)), carryDt, 4) * plain : 0;
@@ -1892,7 +1894,7 @@ export class PlayerFigure {
     // the top hand far below the knob. Hard body/limb guards remain unchanged.
     const tracking = (faceoff > .01 || (opts.reachWeight ?? 0) >= .99 || shot === undefined)
       && (shot === undefined || (kind === 'wrist' && shot < 0)) && !opts.move && !opts.stance;
-    const closedGrip = !opts.move && (!opts.stance || opts.stance === 'protect') && this.gripProfile.lowerWrap > .9
+    const closedGrip = this.gripProfile.lowerWrap > .7
       && this.handRelease.L < .01 && this.handRelease.R < .01;
     if (this.armClearance) this.presentArms(opts.now, tracking, faceoff, shot !== undefined && !opts.move && !opts.stance, closedGrip);
     else this.armMotion.reset();
@@ -2054,13 +2056,13 @@ export class PlayerFigure {
         const a = shoulder.distanceTo(elbow), b = elbow.distanceTo(wrist);
         // The coupled solve must not fold the elbow below 45 degrees merely
         // to preserve contact. Bone lengths and the reach envelope stay fixed.
-        return { shoulder, offset: palm(sd).sub(wrist), min: Math.sqrt(a * a + b * b - 2 * a * b * Math.SQRT1_2) + .002, max: (a + b) * .995, a, b, elbow,
+        return { shoulder, wrist, offset: palm(sd).sub(wrist), min: Math.sqrt(a * a + b * b - 2 * a * b * Math.SQRT1_2) + .002, max: (a + b) * .995, a, b, elbow,
           orientation: inv.clone().multiply(this.bones['Hand' + sd].getWorldQuaternion(new T.Quaternion())),
           axis: Z.clone().applyQuaternion(inv.clone().multiply(this.gloveGrp[sd]!.getWorldQuaternion(new T.Quaternion()))) };
       };
       const data: [GripArm, GripArm] = [armData(topSd), armData(lowSd)];
       const best = solveGripContact({ top, dir: direction, gap: lerp(top.clone().sub(palm(lowSd)).dot(direction), this.fitGap, Math.max(planted, this.gripProfile.guidance)),
-        choke: t, length: this.stickLength, arms: data, body: caps, obstacles: stickCaps,
+        planted, choke: t, length: this.stickLength, arms: data, body: caps, obstacles: stickCaps,
         previous: this.presentedGrip, previousPoles: sides.map(sd => this.presentedElbow[sd]), dt });
       // A returning palm being near the rod is not sufficient: its elbow must
       // also be able to reach the common pose within this frame's speed bounds.

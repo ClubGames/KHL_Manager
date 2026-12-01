@@ -17,10 +17,12 @@ try {
       if (mode === 'oneHanded' && sd === hand) continue;
       const model = f.gloveModel[sd];
       let inside = 0, nearest = Infinity;
-      for (const chain of model.digits) {
-        const positions = chain.mesh.geometry.attributes.position;
+      // Include cuff and fixed back/knuckle padding, not just articulated tips.
+      const meshes = []; model.root.traverse(o => { if (o.isMesh) meshes.push(o); });
+      for (const mesh of meshes) {
+        const positions = mesh.geometry.attributes.position;
         for (let i = 0; i < positions.count; i++) {
-          const p = chain.mesh.localToWorld(new Vector3().fromBufferAttribute(positions, i));
+          const p = mesh.localToWorld(new Vector3().fromBufferAttribute(positions, i));
           const toward = a.clone().addScaledVector(axis, p.clone().sub(a).dot(axis)).sub(p).normalize();
           const hit = new Raycaster(p, toward).intersectObject(f.shaft, false)[0];
           if (hit) nearest = Math.min(nearest, hit.distance);
@@ -29,13 +31,25 @@ try {
           if (unique.length % 2) inside++;
           vertices++;
         }
-        contacts += chain.digits.filter(d => d.touching).length;
       }
+      // Reciprocal rays find face-interior contact, not just glove vertices
+      // (a rolled rectangular section can meet the middle of a broad pad).
+      const grip = model.contact.getWorldPosition(new Vector3());
+      const radial = new Vector3(1, 0, 0).addScaledVector(axis, -axis.x).normalize();
+      for (let along = -.06; along <= .0601; along += .015) for (let turn = 0; turn < 24; turn++) {
+        const centre = a.clone().addScaledVector(axis, grip.clone().sub(a).dot(axis) + along);
+        const outward = radial.clone().applyAxisAngle(axis, turn * Math.PI / 12);
+        const surface = new Raycaster(centre.clone().addScaledVector(outward, .12), outward.clone().negate(), 0, .12).intersectObject(f.shaft, false)[0];
+        if (!surface) continue;
+        const hit = new Raycaster(surface.point, outward, 1e-6, .006).intersectObjects(meshes, false)[0];
+        if (hit) nearest = Math.min(nearest, hit.distance);
+      }
+      contacts += model.digits.reduce((sum, c) => sum + c.digits.filter(d => d.touching).length, 0);
       if (inside || nearest > .006) failures.push({ hand, mode, at, sd, inside, nearest });
     }
     poses++; f.dispose();
   }
   console.log({ vertices, poses, contacts, failures });
-  assert.deepEqual(failures, [], 'finger pads must wrap the actual shaft surface without visible air or penetration');
-  console.log('✓ actual displayed finger/thumb surfaces across ten actions, preparation/release/follow-through and both shot sides');
+  assert.deepEqual(failures, [], 'glove surfaces must wrap the actual shaft surface without visible air or penetration');
+  console.log('✓ actual displayed full-glove surfaces across ten actions, preparation/release/follow-through and both shot sides');
 } finally { await fixture.close(); }
