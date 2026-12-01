@@ -31,7 +31,7 @@ export function FormatDoc({ compact }: { compact?: boolean }) {
     ['teams[].conference', 'string', '«Запад» или «Восток» (понимаются также «Восточная конференция», East / West). Если не указано — определяется по дивизиону'],
     ['teams[].division', 'string', 'Необязательное название дивизиона'],
     ['teams[].primaryColor / secondaryColor', 'string', 'Цвета клуба (#RRGGBB) для графиков и резервной эмблемы; используются для формы, если uniforms не задан'],
-    ['teams[].uniforms', 'object', 'Комплекты формы: home, away, alternates: [{ id, name, jersey, trim, trim2, pants, socks, sockTrim, helmet, glove, numberFill, numberStroke, pads }]. Цвета #RRGGBB, все необязательны. Домашний/гостевой или альтернативный комплект выбирается перед матчем.'],
+    ['teams[].uniforms (старый формат)', 'object', 'Для совместимости; рекомендуется отдельный uniforms.json. Комплекты формы: home, away, alternates: [{ id, name, jersey, trim, trim2, pants, socks, sockTrim, helmet, glove, numberFill, numberStroke, pads }]. Цвета #RRGGBB, все необязательны. Домашний/гостевой или альтернативный комплект выбирается перед матчем.'],
     ['teams[].logo', 'string', 'Эмблема клуба: путь внутри папки мода (например "logos/vyuga.svg") или URL. Без эмблемы рисуется щит в цветах клуба'],
     ['teams[].budget', 'number', 'Бюджет клуба, ₽ (по умолчанию 1,5 млрд)'],
     ['players[].id', 'string', 'Уникальный идентификатор игрока (если нет — сгенерируется)'],
@@ -99,6 +99,7 @@ const MOD_TREE = `mods/
 ├─ MyLeague/
 │  ├─ mod.json         название и описание мода
 │  ├─ roster.json      лига, клубы, игроки, тренеры
+│  ├─ uniforms.json    домашняя, гостевая и альтернативные формы
 │  ├─ schedule.json    общий календарь регулярного чемпионата
 │  └─ logos/           эмблемы клубов (teams[].logo = "logos/vyuga.svg")
 └─ OtherLeague/ …`;
@@ -116,6 +117,7 @@ function ModFormatDoc() {
   const rows: [string, string][] = [
     ['mod.json', 'Необязательно. { "name", "description", "author", "version", "roster": "roster.json", "schedule": "schedule.json" }. Без него мод называется по имени папки'],
     ['roster.json', 'Лига, клубы, игроки и свободные тренеры — поля описаны ниже. Названия лиг берутся из league.name и league.farm (вторая, фарм-лига — обязательно)'],
+    ['uniforms.json', 'Необязательно. Форма отдельно от составов: { "teams": { "vyuga": { "home": { "jersey": "#123456" }, "away": { "jersey": "#FFFFFF" }, "alternates": [{ "id": "retro", "name": "Ретро", "jersey": "#101820" }] } } }. Ключ vyuga — точный teams[].id из roster.json. Для указанной команды заменяет старые teams[].uniforms; остальные клубы не меняет. Готовый пример — в моде HL_2627'],
     ['schedule.json', 'Один календарь на всю лигу: games[] с датой (ГГГГ-ММ-ДД), id хозяев и гостей. Сезон начинается 1 сентября; days — длина регулярки в днях (с паузами). Клуб не может играть дважды в день. Нет файла — календарь составит игра. Плей-офф и следующие сезоны игра строит сама'],
     ['logos/', 'Эмблемы клубов (PNG с прозрачностью, лучше 160×160 и больше). Пути в roster.json — относительно папки мода'],
     ['index.json', 'Список папок модов. Браузер не умеет читать содержимое папки, поэтому новый мод нужно вписать сюда (при сборке игры список обновляется сам; в версии для Windows папки из «mods» рядом с игрой находятся без него — туда же распаковывает архив кнопка «Установить мод»)'],

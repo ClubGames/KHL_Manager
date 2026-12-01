@@ -1,0 +1,51 @@
+{
+  "teams": {
+    "vyuga": {
+      "home": {
+        "name": "Домашняя",
+        "jersey": "#1F4E8C",
+        "trim": "#E8F1FA",
+        "trim2": "#ffffff",
+        "pants": "#1F4E8C",
+        "socks": "#1F4E8C",
+        "sockTrim": "#E8F1FA",
+        "helmet": "#1F4E8C",
+        "glove": "#E8F1FA",
+        "numberFill": "#ffffff",
+        "numberStroke": "#1F4E8C",
+        "pads": "#f4f6f8"
+      },
+      "away": {
+        "name": "Гостевая",
+        "jersey": "#f4f7fa",
+        "trim": "#1F4E8C",
+        "trim2": "#141414",
+        "pants": "#1F4E8C",
+        "socks": "#f4f7fa",
+        "sockTrim": "#1F4E8C",
+        "helmet": "#f4f7fa",
+        "glove": "#1F4E8C",
+        "numberFill": "#1F4E8C",
+        "numberStroke": "#ffffff",
+        "pads": "#f4f6f8"
+      },
+      "alternates": [
+        {
+          "id": "retro",
+          "name": "Ретро",
+          "jersey": "#101820",
+          "trim": "#E8F1FA",
+          "trim2": "#ffffff",
+          "pants": "#1F4E8C",
+          "socks": "#101820",
+          "sockTrim": "#E8F1FA",
+          "helmet": "#101820",
+          "glove": "#E8F1FA",
+          "numberFill": "#ffffff",
+          "numberStroke": "#1F4E8C",
+          "pads": "#f4f6f8"
+        }
+      ]
+    }
+  }
+}

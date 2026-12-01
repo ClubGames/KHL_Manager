@@ -5,7 +5,7 @@ export const UNIFORM_FIELDS = ['jersey', 'trim', 'trim2', 'pants', 'socks', 'soc
 const contrast = (a: string, b: string) => Math.abs(hexLuminance(a) - hexLuminance(b)) > 70;
 
 /** Legacy mods/saves retain exactly the original dark-home / light-away kits. */
-export function defaultUniform(team: Team, side: 0 | 1): UniformColors {
+export function defaultUniform(team: Pick<Team, 'id' | 'name' | 'short' | 'primaryColor' | 'secondaryColor'>, side: 0 | 1): UniformColors {
   const primary = team.primaryColor, secondary = team.secondaryColor, accent = getOfficialClubPalette(team)?.accentColor ?? '#141414';
   const dark = hexLuminance(primary) < 90 ? primary : hexLuminance(accent) < 90 ? accent : hexLuminance(secondary) < 90 ? secondary : '#161c26';
   if (side === 0) {
@@ -59,3 +59,17 @@ export function resolveUniform(team: Team, side: 0 | 1, id = side === 0 ? 'home'
 /** Transient presentation copy. Never repaint club identity or mutate career teams. */
 export const dressedTeam = (team: Team, colors?: UniformColors): Team => colors ? { ...team, matchUniform: colors } : team;
 export const uniformCacheKey = (home: Team, away: Team) => JSON.stringify([home.id, away.id, home.primaryColor, away.primaryColor, home.secondaryColor, away.secondaryColor, resolveUniform(home, 0), resolveUniform(away, 1), home.logo, away.logo]);
+
+/** Separate mod file: exact roster IDs, with a complete per-team override of legacy inline kits. */
+export function applyUniformsFile(teams: Team[], raw: unknown, warn: (message: string) => void): void {
+  const entries = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>).teams : null;
+  if (!entries || typeof entries !== 'object' || Array.isArray(entries)) throw new Error('ожидается объект { "teams": { "id-команды": { "home": {}, "away": {}, "alternates": [] } } }');
+  const byId = new Map(teams.map(team => [team.id, team]));
+  for (const [id, value] of Object.entries(entries)) {
+    const team = byId.get(id);
+    if (!team) { warn(`Неизвестная команда «${id}» — проверьте id в roster.json`); continue; }
+    const uniforms = parseUniforms(value, message => warn(`«${id}»: ${message}`));
+    if (!uniforms) { warn(`«${id}»: комплекты должны быть объектом`); continue; }
+    team.uniforms = uniforms;
+  }
+}

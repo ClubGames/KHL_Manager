@@ -1,6 +1,8 @@
+import { applyUniformsFile } from './uniforms';
 // Mods: every folder in `mods/` next to index.html is a playable league —
 //   mods/<id>/mod.json       name and description (optional)
 //   mods/<id>/roster.json    clubs, players, coaches (same format as before)
+//   mods/<id>/uniforms.json  home/away/alternate kits keyed by roster team ID (optional)
 //   mods/<id>/schedule.json  one shared regular-season calendar for all clubs (optional: generated when absent)
 //                            and the league dates in `events` (pauses, All-Star, trade deadline, moratorium; may come
 //                            alone — the game then builds the games around those pauses)
@@ -162,6 +164,19 @@ export function rebaseRosterAssets(r: NormalizedRoster, base: string): void {
 export async function loadModRoster(ref: Pick<ModRef, 'base' | 'roster'>): Promise<NormalizedRoster> {
   if (!ref.roster) throw new Error('у карьеры нет файла ростера');
   const r = await fetchRoster(ref.roster);
+  // A fixed path shared by new careers, club pickers and roster refreshes of existing saves.
+  const uniformsUrl = modUrl(ref.base, 'uniforms.json');
+  try {
+    const response = await fetch(uniformsUrl, { cache: 'no-store' });
+    if (response.status !== 404) {
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const text = (await response.text()).trim();
+      // Static hosts commonly return the SPA HTML for an absent optional file.
+      if (!/^<!doctype html|^<html/i.test(text)) applyUniformsFile(r.teams, JSON.parse(text), message => r.warnings.push(`uniforms.json: ${message}`));
+    }
+  } catch (e) {
+    r.warnings.push(`Форма ${uniformsUrl} не загружена: ${(e as Error).message}. Используются прежние комплекты`);
+  }
   rebaseRosterAssets(r, ref.base);
   return r;
 }

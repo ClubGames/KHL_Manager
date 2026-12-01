@@ -6,6 +6,8 @@ import { serveTestMod } from './testMod.mjs';
 const browser = serveTestMod(await chromium.launch({ ...(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {}), args: ['--no-sandbox'] }));
 const raw = JSON.parse(readFileSync('scripts/fixtures/test-roster.json', 'utf8'));
 for (const team of raw.teams) team.uniforms = { home: { jersey: '#123456' }, away: { jersey: '#eeeeee' }, alternates: [{ id: 'retro', name: 'Ретро', jersey: '#aa1177', trim: '#00ff11' }, { id: 'night', name: 'Ночная', jersey: '#101010' }] };
+const uniformsFile = { teams: Object.fromEntries(raw.teams.map(team => [team.id, team.uniforms])) };
+for (const team of raw.teams) delete team.uniforms;
 const errors = [];
 const start = page => page.getByRole('button', { name: 'Играть матч', exact: true });
 const state = page => page.evaluate(async () => { const { store } = await import('/src/game/state.ts'); const s = store.get(); return { day: s.day, games: s.schedule[s.day].map(g => ({ id: g.id, played: g.played, result: g.result })), records: Object.values(s.teams).map(t => t.record) }; });
@@ -14,6 +16,7 @@ try {
     const page = await browser.newPage({ viewport });
     page.on('pageerror', e => errors.push(e.message));
     await page.route('**/mods/KHL_2627/roster.json*', route => route.fulfill({ json: raw }));
+    await page.route('**/mods/KHL_2627/uniforms.json*', route => route.fulfill({ json: uniformsFile }));
     await page.addInitScript(() => localStorage.setItem('khl.settings', JSON.stringify({ autoReplay: 'off', matchView: '2d', replay3d: false, simConfirm: false })));
     await page.goto(process.env.BASE_URL ?? 'http://localhost:5173');
     await page.getByRole('button', { name: /^СКА/ }).click();
@@ -70,6 +73,7 @@ try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   page.on('pageerror', e => errors.push(e.message));
   await page.route('**/mods/KHL_2627/roster.json*', route => route.fulfill({ json: raw }));
+    await page.route('**/mods/KHL_2627/uniforms.json*', route => route.fulfill({ json: uniformsFile }));
   await page.addInitScript(() => {
     sessionStorage.setItem('khl.start', 'menu');
     localStorage.setItem('khl.settings', JSON.stringify({ matchView: '2d', autoReplay: 'off' }));
