@@ -37,14 +37,14 @@ try {
     const previous = {};
     let rawHeld = false;
     const present = f.presentArms.bind(f);
-    f.presentArms = now => {
+    f.presentArms = (now, ...presentation) => {
       f.root.updateWorldMatrix(true, true);
       const sd = hand === 'L' ? 'L' : 'R';
       const a = f.root.worldToLocal(new Vector3(0, -.5, 0).applyMatrix4(f.shaft.matrixWorld));
       const b = f.root.worldToLocal(new Vector3(0, .5, 0).applyMatrix4(f.shaft.matrixWorld));
       const palm = f.root.worldToLocal(f.gloveGrp[sd].children[0].getWorldPosition(new Vector3()));
       rawHeld = segmentGap(palm, palm, a, b).distance < .05;
-      present(now);
+      present(now, ...presentation);
     };
     const P = key => f.root.worldToLocal(f.bones[key].getWorldPosition(new Vector3()));
     for (let i = 0; i <= n; i++) {

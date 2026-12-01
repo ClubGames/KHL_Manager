@@ -1306,7 +1306,10 @@ export class PlayerFigure {
     // stick stands up and the top hand needs that shoulder where it is
     // The carry stance fades into the windup and returns during recovery. Switching
     // it off as soon as a shot exists snaps the shoulders before the stick even loads.
-    const carryBlend = shot === undefined ? 1 : shot < 0 ? 1 - smooth((shot + 1) / .65) : smooth((shot - 1.1) / .8);
+    // A pass, saucer or deflection keeps the working carry shoulder: applying a
+    // full shot's unwind pulls the lower glove off during an otherwise short sweep.
+    const carryBlend = shot === undefined || kind === 'pass' || kind === 'saucer' || kind === 'tip'
+      ? 1 : shot < 0 ? 1 - smooth((shot + 1) / .65) : smooth((shot - 1.1) / .8);
     const carryK = this.armClearance && opts.reach && !cheer ? smooth(clamp01(opts.reachWeight ?? 0)) : 0;
     const carryTarget = opts.reach ? carryK * smooth(clamp01((opts.reach.z - .5) / .25)) : 0;
     // Pickup/loss and a puck pulled back toward the skates can all change this
@@ -1623,8 +1626,10 @@ export class PlayerFigure {
       let wind: T.Vector3, windTop: T.Vector3;
       if (kind === 'slap') { wind = vec(-.65, 1.75, -.6); windTop = vec(.12, 1.0, .3); } // full backswing: blade high above and behind the shoulder
       else if (back) { wind = vec(Math.max(carry.x + .12, .6), .04, Math.max(.55, carry.z - .25)); windTop = vec(-.12, 1.0, .2); } // puck pulled back wide on the backhand side (not in under his skates: the shaft flipped over forward)
-      else if (kind === 'pass') { wind = vec(carry.x - .08, .02, carry.z - .32); windTop = vec(carryTop.x, carryTop.y, carryTop.z - .05); }
-      else if (kind === 'saucer') { wind = vec(carry.x - .12, .03, carry.z - .4); windTop = vec(carryTop.x + .04, carryTop.y - .04, carryTop.z - .08); } // the blade cupped under the puck
+      // Short two-handed sweeps. Pulling the heel far under the rear shoulder
+      // makes the shaft unreachable just before release, especially for a saucer.
+      else if (kind === 'pass') { wind = vec(carry.x - .08, .02, carry.z - .2); windTop = vec(carryTop.x, carryTop.y, carryTop.z - .05); }
+      else if (kind === 'saucer') { wind = vec(carry.x - .12, .03, carry.z - .18); windTop = vec(carryTop.x + .04, carryTop.y - .04, carryTop.z - .04); } // the blade cupped under the puck
       else if (kind === 'tip') { wind = vec(carry.x + .05, .12, carry.z + .05); windTop = vec(carryTop.x, carryTop.y + .02, carryTop.z); }
       else {
         // With the puck on the blade the windup is a short drag behind it, blade low (wrist/snap); without, a full backswing.
