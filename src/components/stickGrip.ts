@@ -80,3 +80,18 @@ export function sampleStickGrip(input: StickGripInput = {}): StickGripProfile {
   blend('oneHanded', input.oneHanded ?? 0);
   return out;
 }
+
+/** Visual protection for a carrier under pressure, when no explicit action owns
+ * the stance. Pure geometry, not a new puck/AI decision. */
+export function pressureProtection(threat: { x: number; z: number } | null): number {
+  if (!threat) return 0;
+  const t = unit((Math.hypot(threat.x, threat.z) - 1.1) / 1.4);
+  return 1 - t * t * (3 - 2 * t);
+}
+
+/** Stable draw-side choice toward the nearer boards. This is presentation
+ * technique, not a change to faceoff odds or the authoritative puck. */
+export function drawTechnique(hand: 'L' | 'R', dotY: number, side: 0 | 1): 'forehand' | 'backhand' {
+  const nearBoard = dotY >= 50 ? 1 : -1;
+  return nearBoard * (hand === 'R' ? 1 : -1) * (side === 0 ? 1 : -1) > 0 ? 'forehand' : 'backhand';
+}

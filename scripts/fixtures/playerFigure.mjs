@@ -3,7 +3,7 @@ import { createServer } from 'vite';
 import { readFile } from 'node:fs/promises';
 
 export async function playerFigures() {
-  const server = await createServer({ server: { middlewareMode: true }, appType: 'custom' });
+  const server = await createServer({ optimizeDeps: { noDiscovery: true, include: [] }, server: { middlewareMode: true }, appType: 'custom' });
   const saved = Object.fromEntries(['document', 'ProgressEvent', 'Request', 'fetch'].map(k => [k, globalThis[k]]));
   globalThis.document = { createElement: () => ({ getContext: () => null }) };
   globalThis.ProgressEvent = class { constructor(type, opts) { this.type = type; Object.assign(this, opts); } };

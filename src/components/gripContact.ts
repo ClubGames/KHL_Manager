@@ -2,7 +2,11 @@ import { Quaternion, Vector3 } from 'three';
 import { armBend, segmentGap, type Capsule } from './limbClearance';
 import { GRIP_LIMITS as GRIP } from './stickGrip';
 
-export type GripArm = { shoulder: Vector3; offset: Vector3; min: number; max: number; a: number; b: number; elbow: Vector3; orientation: Quaternion; axis: Vector3 };
+/** Radians, measured from the forearm into the metacarpal/palm landmark.
+ * Pronation about that direction is independent and still profile-driven. */
+export const GRIP_WRIST = { preferred: 1.1, limit: 1.45, refine: 1.35, steer: .08 } as const;
+
+export type GripArm = { shoulder: Vector3; wrist: Vector3; offset: Vector3; min: number; max: number; a: number; b: number; elbow: Vector3; orientation: Quaternion; axis: Vector3 };
 
 /** Solve a common rigid grip, not two independent wrist targets. Translation
  * and axial sliding preserve both palm contacts while satisfying reach/body
@@ -10,7 +14,8 @@ export type GripArm = { shoulder: Vector3; offset: Vector3; min: number; max: nu
 export function fitGripContact(topIn: Vector3, direction: Vector3, gapIn: number, chokeIn: number,
   length: number, arms: readonly [GripArm, GripArm], body: readonly Capsule[], obstacles: readonly Capsule[], gapBounds: readonly [number, number] = [GRIP.near, GRIP.far]) {
   const top = topIn.clone(), dir = direction.clone().normalize();
-  let gap = Math.max(gapBounds[0], Math.min(gapBounds[1], gapIn)), choke = chokeIn;
+  // Leave the top fingers below the flared knob, including wrist roll.
+  let gap = Math.max(gapBounds[0], Math.min(gapBounds[1], gapIn)), choke = Math.min(chokeIn, length - .11);
   const wrist = (side: number) => top.clone().addScaledVector(dir, side ? -gap : 0).sub(arms[side].offset);
   for (let iteration = 0; iteration < 32; iteration++) {
     const before = top.clone(), gapBefore = gap;
@@ -61,7 +66,7 @@ export type GripContactFrame = { top: Vector3; dir: Vector3; gap: number; wrists
 type ContactInput = {
   top: Vector3; dir: Vector3; gap: number; choke: number; length: number;
   arms: readonly [GripArm, GripArm]; body: readonly Capsule[]; obstacles: readonly Capsule[];
-  previous: GripContactFrame | null; previousPoles: (Vector3 | null | undefined)[]; dt: number;
+  previous: GripContactFrame | null; previousPoles: (Vector3 | null | undefined)[]; dt: number; planted?: number;
 };
 
 /** Parallel-transport the displayed glove channel with the common rod. Roll
@@ -73,6 +78,22 @@ function orientArm(arm: GripArm, aim: Vector3, previous: Quaternion | undefined,
   const oldAxis = localAxis.clone().applyQuaternion(old), targetAxis = aim.clone().multiplyScalar(oldAxis.dot(aim) < 0 ? -1 : 1);
   const base = new Quaternion().setFromUnitVectors(oldAxis, targetAxis).multiply(old);
   const authored = new Quaternion().setFromUnitVectors(arm.axis, targetAxis).multiply(arm.orientation);
+  // Channel alignment alone leaves roll unspecified and can turn the palm
+  // backwards over the forearm. Choose the closest roll whose metacarpal
+  // direction lies in the wrist cone; this rotates the OFFSET as well, so the
+  // coupled IK (not a cosmetic glove transform) owns the resulting contact.
+  const correction0 = authored.clone().multiply(arm.orientation.clone().invert());
+  const palm = arm.offset.clone().applyQuaternion(correction0).normalize();
+  const approach = arm.wrist.clone().sub(arm.elbow).normalize();
+  const project = (v: Vector3) => v.clone().addScaledVector(targetAxis, -v.dot(targetAxis));
+  const from = project(palm), to = project(approach), conditioning = from.length() * to.length();
+  if (conditioning > .02) {
+    const angle = Math.atan2(targetAxis.dot(from.clone().cross(to)), from.dot(to));
+    const axial = palm.dot(targetAxis) * approach.dot(targetAxis);
+    const tolerance = Math.acos(Math.max(-1, Math.min(1, (Math.cos(GRIP_WRIST.preferred) - axial) / conditioning)));
+    const roll = Math.sign(angle) * Math.max(0, Math.abs(angle) - tolerance);
+    authored.premultiply(new Quaternion().setFromAxisAngle(targetAxis, roll));
+  }
   const relative = authored.clone().multiply(base.clone().invert());
   if (relative.w < 0) relative.set(-relative.x, -relative.y, -relative.z, -relative.w);
   const roll = 2 * Math.atan2(new Vector3(relative.x, relative.y, relative.z).dot(targetAxis), relative.w);
@@ -89,42 +110,77 @@ function orientArm(arm: GripArm, aim: Vector3, previous: Quaternion | undefined,
 export function solveGripContact(input: ContactInput) {
   const { top, dir: direction, arms: rawArms, body: caps, obstacles: stickCaps, previous, previousPoles, dt, choke: t, length } = input;
   const desiredGap = Math.max(GRIP.near, Math.min(GRIP.far, input.gap));
+  const minGap = GRIP.near + (.30 - GRIP.near) * (input.planted ?? 0);
   const bounds: [number, number] = previous && dt > 0
-    ? [Math.max(GRIP.near, previous.gap - 1.6 * dt), Math.min(GRIP.far, previous.gap + 1.6 * dt)] : [GRIP.near, GRIP.far];
+    ? [Math.max(minGap, previous.gap - 1.6 * dt), Math.min(GRIP.far, previous.gap + 1.6 * dt)] : [minGap, GRIP.far];
   let best: { fit: ReturnType<typeof fitGripContact>; targets: Vector3[]; poles: Vector3[]; orientations: Quaternion[]; cost: number; error: number } | undefined;
-  for (const alpha of previous && dt > 0 ? [1, .875, .75, .625, .5, .375, .25, .125, 0] : [1]) {
-    const at = previous && dt > 0 ? previous.top.clone().lerp(top, alpha) : top.clone();
-    const aim = previous && dt > 0 ? previous.dir.clone().lerp(direction, alpha).normalize() : direction.clone();
-    if (previous && dt > 0 && previous.dir.angleTo(aim) > 10 * dt) continue;
-    const data = rawArms.map((arm, i) => orientArm(arm, aim, previous?.orientations[i], dt)) as [GripArm, GripArm];
-    for (let ahead = 0; ahead < 8; ahead++) {
-      const fit = fitGripContact(at.clone().add(new Vector3(0, 0, ahead * .015)), aim, desiredGap, t, length, data, caps, stickCaps, bounds);
-      const targets = [fit.top, fit.low].map((p, i) => p.clone().sub(data[i].offset));
-      const poles: Vector3[] = []; let error = fit.error; const violation = { bend: 0, hand: 0, elbow: 0 };
-      for (let i = 0; i < 2; i++) {
-        const d = data[i], target = targets[i];
-        const bend = armBend(d.shoulder, target, d.a, d.b, d.elbow.clone().sub(d.shoulder), caps, previousPoles[i], 32, dt > 0 ? 12 * dt : Math.PI);
-        poles.push(bend.pole);
-        const axis = target.clone().sub(d.shoulder).normalize(), distance = target.distanceTo(d.shoulder);
-        const along = (d.a * d.a - d.b * d.b + distance * distance) / (2 * distance);
-        const pole = bend.pole.clone().addScaledVector(axis, -bend.pole.dot(axis)).normalize();
-        const elbow = d.shoulder.clone().addScaledVector(axis, along).addScaledVector(pole, Math.sqrt(Math.max(0, d.a * d.a - along * along)));
-        for (const [a, b, radius] of caps) {
-          violation.bend = Math.max(violation.bend,
-            radius + .045 - .055 - segmentGap(d.shoulder.clone().lerp(elbow, .55), elbow, a, b).distance,
-            radius + .045 - .035 - segmentGap(elbow, target, a, b).distance);
+  const alternatives = [direction];
+  for (const axis of [new Vector3(1, 0, 0), new Vector3(0, 1, 0), new Vector3(0, 0, 1)])
+    for (const turn of [-GRIP_WRIST.steer, GRIP_WRIST.steer]) alternatives.push(direction.clone().applyAxisAngle(axis, turn));
+  for (const desired of alternatives) {
+    for (const alpha of previous && dt > 0 ? [1, .875, .75, .625, .5, .375, .25, .125, 0] : [1]) {
+      const at = previous && dt > 0 ? previous.top.clone().lerp(top, alpha) : top.clone();
+      const aim = previous && dt > 0 ? previous.dir.clone().lerp(desired, alpha).normalize() : desired.clone();
+      if (previous && dt > 0 && previous.dir.angleTo(aim) > 10 * dt) continue;
+      const initial = rawArms.map((arm, i) => orientArm(arm, aim, previous?.orientations[i], dt)) as [GripArm, GripArm];
+      for (let ahead = 0; ahead < 8; ahead++) {
+        let data = initial;
+        const origin = at.clone().add(new Vector3(0, 0, ahead * .015));
+        let fit = fitGripContact(origin, aim, desiredGap, t, length, data, caps, stickCaps, bounds);
+        let targets = [fit.top, fit.low].map((p, i) => p.clone().sub(data[i].offset));
+        const elbows: Vector3[] = [], poles: Vector3[] = [];
+        // The contact offset rotates with the wrist, and IK changes the forearm.
+        // Refine these TOGETHER before accepting the candidate, never clamp a
+        // displayed glove after solving the contact.
+        for (let refine = 0; refine < 3; refine++) {
+          for (let i = 0; i < 2; i++) {
+            const d = data[i], target = targets[i];
+            const preferred = d.elbow.clone().sub(d.shoulder);
+            // The wrist cone may require the elbow to move too. The ideal
+            // forearm continues into the metacarpals instead of folding back.
+            const ideal = target.clone().addScaledVector(d.offset.clone().normalize(), -d.b).sub(d.shoulder);
+            if (d.offset.angleTo(target.clone().sub(d.elbow)) > GRIP_WRIST.preferred) preferred.copy(ideal);
+            const bend = armBend(d.shoulder, target, d.a, d.b, preferred, caps, previousPoles[i], 32, dt > 0 ? 12 * dt : Math.PI);
+            poles[i] = bend.pole;
+            const axis = target.clone().sub(d.shoulder).normalize(), distance = target.distanceTo(d.shoulder);
+            const along = (d.a * d.a - d.b * d.b + distance * distance) / (2 * distance);
+            const pole = bend.pole.clone().addScaledVector(axis, -bend.pole.dot(axis)).normalize();
+            elbows[i] = d.shoulder.clone().addScaledVector(axis, along).addScaledVector(pole, Math.sqrt(Math.max(0, d.a * d.a - along * along)));
+          }
+          if (refine === 2 || data.every((d, i) => d.offset.angleTo(targets[i].clone().sub(elbows[i])) < GRIP_WRIST.refine)) break;
+          data = rawArms.map((arm, i) => orientArm({ ...arm, wrist: targets[i], elbow: elbows[i] }, aim, previous?.orientations[i], dt)) as [GripArm, GripArm];
+          fit = fitGripContact(origin, aim, desiredGap, t, length, data, caps, stickCaps, bounds);
+          targets = [fit.top, fit.low].map((p, i) => p.clone().sub(data[i].offset));
         }
-        error = Math.max(error, violation.bend);
-        if (previous && dt > 0) {
-          violation.hand = Math.max(violation.hand, target.distanceTo(previous.wrists[i]) - 4.4 * dt); error = Math.max(error, violation.hand);
-          violation.elbow = Math.max(violation.elbow, elbow.distanceTo(previous.elbows[i]) - 4.4 * dt); error = Math.max(error, violation.elbow);
+        // A planted draw owns the ice plane. Slide the rigid rod axially
+        // through both palm channels instead of lifting its heel to fit a wrist.
+        if (input.planted && fit.dir.y > .1) {
+          const grounded = Math.min(length - .11, Math.max(.1, (fit.top.y - .002) / fit.dir.y));
+          fit.choke += (grounded - fit.choke) * input.planted;
+          fit.base.copy(fit.top).addScaledVector(fit.dir, -fit.choke);
         }
+        let error = fit.error;
+        const violation = { bend: 0, hand: 0, elbow: 0 };
+        for (let i = 0; i < 2; i++) {
+          const d = data[i], target = targets[i], elbow = elbows[i];
+          for (const [a, b, radius] of caps) {
+            violation.bend = Math.max(violation.bend,
+              radius + .045 - .055 - segmentGap(d.shoulder.clone().lerp(elbow, .55), elbow, a, b).distance,
+              radius + .045 - .035 - segmentGap(elbow, target, a, b).distance);
+          }
+          const wristBend = d.offset.angleTo(target.clone().sub(elbow));
+          error = Math.max(error, violation.bend, Math.max(0, wristBend - GRIP_WRIST.limit) * .08);
+          if (previous && dt > 0) {
+            violation.hand = Math.max(violation.hand, target.distanceTo(previous.wrists[i]) - 4.4 * dt); error = Math.max(error, violation.hand);
+            violation.elbow = Math.max(violation.elbow, elbow.distanceTo(previous.elbows[i]) - 4.4 * dt); error = Math.max(error, violation.elbow);
+          }
+        }
+        const cost = error * 1000 + fit.top.distanceToSquared(top) + (1 - alpha) * .01 + aim.distanceToSquared(direction) * .02;
+        if (!best || cost < best.cost) best = { fit, targets, poles, orientations: data.map(d => d.orientation), cost, error };
+        if (error < 1e-5) break;
       }
-      const cost = error * 1000 + fit.top.distanceToSquared(top) + (1 - alpha) * .01;
-      if (!best || cost < best.cost) best = { fit, targets, poles, orientations: data.map(d => d.orientation), cost, error };
-      if (error < 1e-5) break;
+      if (best && best.cost < .01) return best;
     }
-    if (best && best.cost < .01) break;
   }
   return best;
 }

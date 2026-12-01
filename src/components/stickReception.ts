@@ -40,7 +40,16 @@ export function liveReception(source: LiveSource, id: string, tau: number): numb
   for (let i = lo; i < frames.length && frames[i].tau <= tau + .14; i++) {
     const a = frames[i - 1], b = frames[i];
     if (b.carrier < 0 || b.ids[b.carrier] !== id || (a.carrier >= 0 && a.ids[a.carrier] === id)) continue;
+    // Require a different teammate's last possession before the free flight.
+    // Interceptions/strips must not masquerade as cushioning a teammate's pass.
+    let passer: string | undefined;
+    for (let j = i - 1; j >= 0 && b.tau - frames[j].tau < 2.5; j--) {
+      if (frames[j].carrier >= 0) { passer = frames[j].ids[frames[j].carrier]; break; }
+    }
+    if (!passer || passer === id) continue;
     const at = source.frameAt(b.tau), before = source.frameAt(b.tau - .08);
+    const receiver = at.skaters.find(p => p.id === id), sender = at.skaters.find(p => p.id === passer);
+    if (!receiver || !sender || receiver.side !== sender.side) continue;
     if (at.faceoff || before.faceoff || at.puck.h > .3) continue;
     const p = toWorld(at.puck), q = toWorld(before.puck);
     if (Math.hypot(p.x - q.x, p.z - q.z) / .08 < 4) continue;

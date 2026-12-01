@@ -1,6 +1,9 @@
 // Development-only visual acceptance scene. Uses the normal Vite configuration.
 import { createServer } from 'vite';
 const server = await createServer({
+  // Do not invalidate the game's dependency URLs when the rig tests/another
+  // Vite instance start alongside this preview.
+  cacheDir: '.cache/vite-grip-preview',
   plugins: [{
     name: 'grip-preview-entry',
     configureServer(server) {
