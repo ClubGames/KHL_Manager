@@ -6,16 +6,16 @@ import { RINK } from '../game/rinkGeometry';
  * replaying always show exactly the same picture, and the auto director cuts at deterministic moments.
  */
 export type ReplayCamera = 'auto' | 'broadcast' | 'ice' | 'net' | 'goal' | 'chase' | 'end' | 'sky'
-  | 'stands' | 'corner' | 'overhead' | 'blue' | 'rail' | 'puck';
+  | 'stands' | 'corner' | 'overhead' | 'blue' | 'rail' | 'puck' | 'finish';
 export type ReplayView = Exclude<ReplayCamera, 'auto'> | 'celebrate';
 export const CAMERAS: [ReplayCamera, string][] = [
-  ['auto', 'Авто'], ['broadcast', 'ТВ'], ['ice', 'Со льда'], ['net', 'У ворот'], ['goal', 'Из ворот'], ['chase', 'За автором'], ['end', 'Из-за ворот'], ['sky', 'Сверху'],
+  ['auto', 'Авто'], ['finish', 'Бросок и гол'], ['broadcast', 'ТВ'], ['ice', 'Со льда'], ['net', 'У ворот'], ['goal', 'Из ворот'], ['chase', 'За автором'], ['end', 'Из-за ворот'], ['sky', 'Сверху'],
   ['stands', 'Трибуна'], ['corner', 'Угол'], ['overhead', 'Над зоной'], ['blue', 'С синей линии'], ['rail', 'Рельсовая'], ['puck', 'За шайбой'],
 ];
 /** Cameras that stand still (fixed position and aim; only the zoom changes the lens). */
 export const STATIC_CAMERAS: ReadonlySet<ReplayView> = new Set<ReplayView>(['stands', 'corner', 'overhead', 'blue']);
 export const VIEW_LABEL: Record<ReplayView, string> = {
-  broadcast: 'ТВ', ice: 'Со льда', net: 'У ворот', goal: 'Из ворот', chase: 'За автором', end: 'Из-за ворот', sky: 'Сверху', celebrate: 'Крупный план',
+  finish: 'Бросок и гол', broadcast: 'ТВ', ice: 'Со льда', net: 'У ворот', goal: 'Из ворот', chase: 'За автором', end: 'Из-за ворот', sky: 'Сверху', celebrate: 'Крупный план',
   stands: 'Трибуна', corner: 'Угол', overhead: 'Над зоной', blue: 'С синей линии', rail: 'Рельсовая', puck: 'За шайбой',
 };
 export const ZOOM = { min: .45, max: 1.8 } as const;
@@ -36,10 +36,11 @@ const smooth01 = (v: number) => { const t = clamp(v, 0, 1); return t * t * (3 - 
 export function autoCamera(clip: ReplayClip, time: number): ReplayView {
   const s = (sec: number) => sec / Math.max(.5, clip.duration);
   const seed = hash(`${clip.scorer}:${clip.goal.toFixed(4)}:${clip.release.toFixed(4)}`);
-  const approach = clip.release - s(1.8), flight = clip.release - s(.15);
-  if (time < approach && approach > s(1)) return (['broadcast', 'sky', 'broadcast', 'stands', 'broadcast', 'blue'] as const)[seed % 6];
-  if (time < flight) return (['chase', 'ice', 'end', 'chase', 'broadcast', 'rail', 'puck', 'corner'] as const)[seed % 8];
-  if (time < clip.goal + s(.55)) return (['goal', 'net', 'goal', 'net', 'overhead'] as const)[(seed >>> 3) % 5];
+  // Do not cut to a net camera on the instant the puck leaves the blade.
+  // One elevated angle owns the windup, flight, crossing and aftermath.
+  const finish = clip.release - s(.7);
+  if (time < finish) return (['broadcast', 'sky', 'broadcast', 'stands'] as const)[seed % 4];
+  if (time < Math.min(1, clip.goal + s(1.4))) return 'finish';
   return 'celebrate';
 }
 export const viewFor = (camera: ReplayCamera, clip: ReplayClip, time: number): ReplayView => (camera === 'auto' ? autoCamera(clip, time) : camera);
@@ -79,6 +80,31 @@ export function cameraPose(clip: ReplayClip, time: number, view: ReplayView, zoo
   const z = clamp(zoom, ZOOM.min, ZOOM.max);
   const focus = broadcastFocus(clip, time);
   switch (view) {
+    case 'finish': {
+      const puck = toWorld(samplePath(clip.puck, clamp(time, clip.release - s(.2), clip.goal + s(.4))));
+      const release = toWorld(samplePath(clip.puck, clip.release));
+      const sign = release.z > .25 ? -1 : 1;
+      const look = { x: (puck.x + net.x) / 2, y: .7, z: puck.z / 2 };
+      // View from the shooter's side, above players, off the goalie's centreline.
+      const n = { x: -dir * .64, y: .60, z: sign * .48 };
+      const len = Math.hypot(n.x, n.y, n.z); n.x /= len; n.y /= len; n.z /= len;
+      const rl = Math.hypot(n.x, n.z), right = { x: n.z / rl, z: -n.x / rl };
+      const up = { x: -n.y * n.x / rl, y: rl, z: -n.y * n.z / rl };
+      const points = [puck, { ...puck, y: 2.1 },
+        ...[0, RINK.goalDepth].flatMap(depth => [-1, 1].flatMap(k => [0, RINK.goalHeight + .25].map(y => ({ x: net.x + dir * depth, y, z: k * (RINK.goalWidth / 2 + .3) }))))];
+      const fov = 44, tanY = Math.tan(fov * Math.PI / 360), tanX = tanY * Math.max(.3, aspect);
+      // Zoom-in spends only the framing margin, never the puck/goal fit.
+      const margin = z < 1 ? 1.12 + .13 * (z - ZOOM.min) / (1 - ZOOM.min) : 1.25;
+      let distance = 6;
+      for (const p of points) {
+        const dx = p.x - look.x, dy = p.y - look.y, dz = p.z - look.z;
+        const depth = dx * n.x + dy * n.y + dz * n.z;
+        distance = Math.max(distance, depth + Math.abs(dx * right.x + dz * right.z) / tanX * margin,
+          depth + Math.abs(dx * up.x + dy * up.y + dz * up.z) / tanY * margin);
+      }
+      distance *= Math.max(1, z);
+      return { pos: { x: look.x + n.x * distance, y: look.y + n.y * distance, z: look.z + n.z * distance }, look, fov };
+    }
     case 'broadcast': {
       // Zooms in as the shot comes: wide for the build-up, tight on the release and the goal.
       const tight = smooth01((time - (clip.release - s(1.2))) / s(.9)) * (1 - smooth01((time - (clip.goal + s(1.2))) / s(.8)));

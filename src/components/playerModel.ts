@@ -453,7 +453,16 @@ export class PlayerFigure {
   }
 
   /** Discard filtered presentation motion when scrubbing to an unrelated pose. */
-  resetMotion() { this.armMotion.reset(); this.carryMotion.reset(); this.gloveMotion.reset(); this.presentedGrip = null; this.gripRegrip = false; }
+  resetMotion() {
+    this.armMotion.reset(); this.carryMotion.reset(); this.gloveMotion.reset();
+    this.presentedGrip = null; this.presentedElbow = {}; this.gripRegrip = false;
+    this.fitClock = this.handClock = undefined; this.lastFit = null; this.fitHeel = null;
+    this.thrSm = this.freeSm = null; this.knobSide = 0;
+    this.armReq = []; this.armSm = { L: null, R: null }; this.elbowN = { L: null, R: null };
+    this.wrapSign = { L: 0, R: 0 }; this.wrapTurn = { L: null, R: null }; this.wrapRoll = {};
+    this.handRelease = { L: 0, R: 0 };
+    this.reset(); this.rig.updateMatrixWorld(true);
+  }
 
   private reset() { this.restLocal.forEach((q, bone) => bone.quaternion.copy(q)); this.flex = 0; this.fitGap = STICK_GRIPS.carry.gap; this.gripProfile = STICK_GRIPS.carry; this.rig.rotation.set(0, 0, 0); }
   /** The stick in his hands (or not: thrown away after the Cup, the Cup in his hands). */

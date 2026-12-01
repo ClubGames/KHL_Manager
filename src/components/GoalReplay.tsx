@@ -1,3 +1,4 @@
+import { goalImpact, replayAutoSlow } from './replayPlayback';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { GameEvent, Player, Team } from '../types';
@@ -73,6 +74,7 @@ export function GoalReplay({ event, events, home, away, players, onClose, motion
   closeLabel?: string;
 }) {
   const clip = useMemo(() => motionClip ?? buildReplayClip(event, home, away, players), [motionClip, event, home, away, players]);
+  const impact = useMemo(() => clip ? goalImpact(clip) : null, [clip]);
   const reduced = useRef(typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches).current;
   const [time, setTime] = useState(reduced ? .8 : 0);
   // Seeks (slider, restart) are numbered: a progress report from the render loop that was already in flight
@@ -93,6 +95,11 @@ export function GoalReplay({ event, events, home, away, players, onClose, motion
   // The 3D picture shows up once its shaders are compiled; the clock waits for it, so the start is never missed.
   const [ready3d, setReady3d] = useState(false);
   const running = playing && (flat || ready3d);
+  useEffect(() => {
+    seekTo(reduced ? .8 : 0); setPlaying(!reduced);
+    // Each episode starts its own clock, even if a caller reuses the dialog.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [clip]);
   // MP4 export: offline rendering through the scene's frame source; progress 0..1 while running.
   const exporter = useRef<ReplayFrameSource | null>(null);
   const [exportProgress, setExportProgress] = useState<number | null>(null);
@@ -200,7 +207,7 @@ export function GoalReplay({ event, events, home, away, players, onClose, motion
       {clip ? <>
         <div className={`relative bg-[#081421] overflow-hidden ${expanded ? 'flex-1 min-h-0' : 'shrink min-h-[140px]'}`} data-replay-stage style={expanded ? undefined : { height: 'min(56.25vw, 560px)' }}>
           <ReplayScene clip={clip} time={seek.time} seek={seek.id} quality={quality} flat={flat} onReady={setReady3d} exporter={exporter} camera={camera} home={home} away={away} players={players} playing={running} speed={speed} zoom={zoom} onTime={onTime} onZoom={setZoom} overlay={<>
-          {camera === 'auto' && <div className={`absolute left-2 sm:left-3 pointer-events-none text-[10px] uppercase tracking-widest text-white/80 ${expanded ? 'top-10 sm:top-16' : 'top-10 sm:top-14'}`}><span className="rounded px-1.5 py-0.5 bg-black/50" data-replay-auto-view>Авто · {VIEW_LABEL[viewFor('auto', clip, time)]}</span></div>}
+          {camera === 'auto' && <div className={`absolute left-2 sm:left-3 pointer-events-none text-[10px] uppercase tracking-widest text-white/80 ${expanded ? 'top-10 sm:top-16' : 'top-10 sm:top-14'}`}><span className="rounded px-1.5 py-0.5 bg-black/50" data-replay-auto-view>Авто · {VIEW_LABEL[viewFor('auto', clip, time)]}{speed === 1 && replayAutoSlow(clip, time, camera) ? ' · замедление ×0,45' : ''}</span></div>}
           <div className={`absolute right-2 sm:right-3 flex flex-col gap-1 ${expanded ? 'top-12 sm:top-14' : 'top-9 sm:top-12'}`}>
             <button type="button" aria-label="Приблизить" title="Приблизить (колесо мыши / щипок)" disabled={zoom <= ZOOM.min + 1e-6} onClick={() => setZoom(z => Math.max(ZOOM.min, z / 1.25))} className="w-7 h-7 rounded bg-black/55 text-white text-base leading-none disabled:opacity-40">+</button>
             <button type="button" aria-label="Отдалить" title="Отдалить" disabled={zoom >= ZOOM.max - 1e-6} onClick={() => setZoom(z => Math.min(ZOOM.max, z * 1.25))} className="w-7 h-7 rounded bg-black/55 text-white text-base leading-none disabled:opacity-40">−</button>
@@ -226,6 +233,8 @@ export function GoalReplay({ event, events, home, away, players, onClose, motion
           <div className="flex flex-wrap items-center gap-1.5">
             <Button size="sm" onClick={() => { if (time >= 1) seekTo(0); setPlaying(p => !p); }}>{playing ? 'Пауза повтора' : 'Воспроизвести'}</Button>
             <Button size="sm" onClick={() => { seekTo(0); setPlaying(true); }}>↻ Повторить</Button>
+            <Button size="sm" onClick={() => { setCamera('finish'); setZoom(1); setSpeed(.5); seekTo(Math.max(0, clip.release - .5 / clip.duration)); setPlaying(true); }} data-replay-shot>Бросок крупно</Button>
+            <Button size="sm" onClick={() => { setCamera('finish'); setZoom(1); seekTo(impact?.t ?? clip.goal); setPlaying(false); }} data-replay-impact>Момент гола</Button>
             <label className="text-xs text-muted">Скорость <select aria-label="Скорость повтора" value={speed} onChange={e => setSpeed(Number(e.target.value))} className="bg-[#15283d] rounded p-1 text-white">{REPLAY_SPEEDS.map(v => <option key={v} value={v}>×{v}</option>)}</select></label>
             <div className="flex rounded border border-line overflow-hidden text-xs" role="group" aria-label="Режим повтора">
               {([[true, '3D'], [false, '2D']] as const).map(([on, text]) => <button key={text} type="button" aria-pressed={settings.replay3d === on} data-replay-mode={text} disabled={exportProgress !== null} title={on ? 'Объёмный повтор' : 'Лёгкий повтор на схеме площадки'} onClick={() => setSettings({ replay3d: on })} className={`px-2 py-1 ${settings.replay3d === on ? 'bg-ice text-bg' : 'text-muted hover:text-white'}`}>{text}</button>)}
