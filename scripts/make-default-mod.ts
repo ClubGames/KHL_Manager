@@ -1,4 +1,4 @@
-import { defaultUniform } from '../src/game/uniforms';
+import { builtInUniforms } from './default-uniforms';
 // Builds the league that ships with the game: «ХЛ — Хоккейная Лига», 24 invented clubs in invented cities with
 // invented players, coaches and emblems. Output: public/mods/HL_2627/{mod.json, roster.json, cover.svg, logos/*.svg}.
 // Deterministic: the same script always writes the same files.
@@ -381,13 +381,8 @@ mkdirSync(`${OUT}/logos`, { recursive: true });
 writeFileSync(`${OUT}/mod.json`, JSON.stringify(mod, null, 2) + '\n');
 writeFileSync(`${OUT}/schedule.json`, `{\n  "season": "${calendar.season}",\n  "events": [\n${calendar.events.map((e) => '    ' + JSON.stringify(e)).join(',\n')}\n  ]\n}\n`);
 writeFileSync(`${OUT}/roster.json`, JSON.stringify(roster, null, 1) + '\n');
-// A ready-to-edit example for one club; omitted clubs retain automatic kits.
-const exampleTeam = teams[0];
-const homeKit = defaultUniform(exampleTeam, 0), awayKit = defaultUniform(exampleTeam, 1);
-writeFileSync(`${OUT}/uniforms.json`, JSON.stringify({ teams: { [exampleTeam.id]: {
-  home: { name: 'Домашняя', ...homeKit }, away: { name: 'Гостевая', ...awayKit },
-  alternates: [{ id: 'retro', name: 'Ретро', ...homeKit, jersey: '#101820', socks: '#101820', helmet: '#101820' }],
-} } }, null, 2) + '\n');
+// Ordinary + alternative home/away kits for every built-in club.
+writeFileSync(`${OUT}/uniforms.json`, JSON.stringify(builtInUniforms(teams), null, 2) + '\n');
 writeFileSync(`${OUT}/cover.svg`, cover());
 for (const c of CLUBS) writeFileSync(`${OUT}/logos/${c.id}.svg`, emblem(c));
 

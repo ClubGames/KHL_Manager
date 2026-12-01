@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { loadMod, loadModRoster } from '../src/game/mods';
+import { builtInUniforms } from './default-uniforms';
 import { resolveUniform } from '../src/game/uniforms';
 import { createGameState, adoptRosterUpdates } from '../src/game/state';
 const raw = JSON.parse(readFileSync('scripts/fixtures/test-roster.json', 'utf8'));
@@ -56,6 +57,14 @@ try {
   // Shipped example is real JSON and points to a real club, not a placeholder.
   const example = JSON.parse(readFileSync('public/mods/HL_2627/uniforms.json', 'utf8'));
   const shipped = JSON.parse(readFileSync('public/mods/HL_2627/roster.json', 'utf8'));
+  assert.deepEqual(example, builtInUniforms(shipped.teams), 'generator and shipped kits diverged');
+  assert.equal(Object.keys(example.teams).length, shipped.teams.length);
+  for (const kit of Object.values(example.teams) as any[]) {
+    assert.deepEqual(kit.alternates.map((k: any) => k.id), ['home-alt', 'away-alt']);
+    assert.notEqual(kit.home.jersey, kit.alternates[0].jersey);
+    assert.notEqual(kit.away.jersey, kit.alternates[1].jersey);
+    for (const colors of [kit.home, kit.away, ...kit.alternates]) for (const field of ['jersey', 'trim', 'trim2', 'pants', 'socks', 'sockTrim', 'helmet', 'glove', 'numberFill', 'numberStroke', 'pads']) assert.match(colors[field], /^#[0-9a-f]{6}$/i);
+  }
   for (const key of Object.keys(example.teams)) assert.ok(shipped.teams.some((t: { id: string }) => t.id === key));
   console.log('✓ separate uniforms file: mod loading, refresh, exact IDs, replacement priority, missing/invalid files, warnings and shipped example');
 } finally { globalThis.fetch = original; }

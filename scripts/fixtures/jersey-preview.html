@@ -1,0 +1,18 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><title>Печать на форме</title><style>body{margin:0;background:#182532;color:white;font:16px sans-serif}canvas{display:block}header{position:absolute;top:12px;left:12px}button{padding:8px}</style><header><button id="front">Грудь</button><button id="back">Спина</button><button id="light">Свет</button><button id="move">Движение</button></header><script type="module">
+import * as T from 'three';
+import { loadPlayerTemplate, PlayerFigure } from '/src/components/playerModel.ts';
+const renderer=new T.WebGLRenderer({antialias:true,preserveDrawingBuffer:true});renderer.setSize(innerWidth,innerHeight);document.body.append(renderer.domElement);
+const scene=new T.Scene();scene.background=new T.Color('#182532');
+const camera=new T.PerspectiveCamera(32,innerWidth/innerHeight,.01,20);
+const hemi=new T.HemisphereLight('#ffffff','#8090a0',1),sun=new T.DirectionalLight('#ffffff',3);sun.position.set(1,3,3);scene.add(hemi,sun);
+const canvas=document.createElement('canvas');canvas.width=canvas.height=128;const ctx=canvas.getContext('2d');ctx.fillStyle='#ffffff';ctx.beginPath();ctx.arc(64,64,60,0,Math.PI*2);ctx.fill();ctx.fillStyle='#002b60';ctx.font='bold 44px sans-serif';ctx.textAlign='center';ctx.fillText('ХЛ',64,80);
+const texture=new T.CanvasTexture(canvas);texture.colorSpace=T.SRGBColorSpace;
+const crest=new T.MeshStandardMaterial({map:texture,transparent:true});
+const template=await loadPlayerTemplate();
+let figure,view='front',lit=true,moving=false,goalie=false;
+function make(g=false){goalie=g;if(figure){scene.remove(figure.root);figure.dispose()}figure=new PlayerFigure(template,{jersey:'#c41e24',trim:'#fff',trim2:'#112233',pants:'#112233',socks:'#c41e24',sockTrim:'#fff',helmet:'#c41e24',glove:'#112233',number:'17',name:'ИВАНОВ',numberFill:'#fff',numberStroke:'#111111',crest,goalie:g});scene.add(figure.root)}
+function draw(){hemi.intensity=lit?1:0;sun.intensity=lit?3:0;sun.position.z=view==='front'?3:-3;camera.position.set(.1,1.45,view==='front'?1.85:-1.85);camera.lookAt(0,1.38,0);figure.resetMotion();figure.skate(1,.1,moving?-.4:undefined,0,{kind:'slap'});renderer.render(scene,camera)}
+make();draw();
+for(const id of ['front','back'])document.getElementById(id).onclick=()=>{view=id;draw()};document.getElementById('light').onclick=()=>{lit=!lit;draw()};document.getElementById('move').onclick=()=>{moving=!moving;draw()};
+window.jerseyPreview={T,renderer,figure:()=>figure,render:(options={})=>{if(options.goalie!==undefined&&options.goalie!==goalie)make(options.goalie);view=options.view??view;lit=options.lit??lit;moving=options.moving??moving;draw();return renderer.domElement.toDataURL()},scene};
+</script></html>
