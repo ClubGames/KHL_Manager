@@ -1,3 +1,5 @@
+import { replayReception } from './stickReception';
+import { advanceReplay, goalImpact, replayPoseSteps } from './replayPlayback';
 import { resolveUniform } from '../game/uniforms';
 import { useEffect, useRef, useState, type MutableRefObject, type ReactNode } from 'react';
 import { newGait, stepGait, styleOf, type Gait, type SkateStyle } from './skateGait';
@@ -57,8 +59,8 @@ export const replayPreset = (q: ReplayQuality) => QUALITY[q];
 /** Arena texture detail of a preset (also used by the background preparation of replays). */
 export const arenaDetail = (q: ReplayQuality) => QUALITY[q].detail;
 
-/** Real puck: 7.62 cm × 2.54 cm, drawn 1.25× so it still reads on a phone-sized broadcast shot. */
-const PUCK_R = .0381 * 1.25, PUCK_H = .0254 * 1.25;
+/** Real puck: 7.62 cm × 2.54 cm, drawn 1.5× in radius so it still reads on a phone-sized broadcast shot. */
+const PUCK_R = .0381 * 1.5, PUCK_H = .0254 * 1.25;
 const STRIDE = 3.3; // metres per full stride cycle (left + right push)
 
 /** Cumulative skating distance along a track (metres), sampled finely so the stride follows real speed. */
@@ -87,7 +89,7 @@ export function ReplayScene(props: Props) {
   const { clip, home, away, players } = props;
   const quality = props.quality ?? 'standard';
   // Live values read by the render loop (no React re-render per frame).
-  const live = useRef({ time: props.time, seek: props.seek ?? 0, camera: props.camera, zoom: props.zoom ?? 1, failed: false });
+  const live = useRef({ time: props.time, seek: props.seek ?? 0, camera: props.camera, zoom: props.zoom ?? 1, failed: false, ready: false });
   live.current.camera = props.camera;
   const callbacks = useRef({ onTime: props.onTime, onZoom: props.onZoom, onReady: props.onReady });
   callbacks.current = { onTime: props.onTime, onZoom: props.onZoom, onReady: props.onReady };
@@ -103,19 +105,27 @@ export function ReplayScene(props: Props) {
     let renderer: T.WebGLRenderer | undefined;
     const geometries = new Set<T.BufferGeometry>(), materials = new Set<T.Material>(), textures: T.Texture[] = [];
     let observer: ResizeObserver | undefined;
-    let stopped = false;
+    let stopped = false, disposed = false;
+    live.current.ready = false;
+    callbacks.current.onReady?.(false);
     let releaseFigures = () => {};
     let releaseArena = () => {};
     const unbind: (() => void)[] = [];
     // The renderer, the arena and the players' figures belong to the replay cache: they are handed back, not
     // destroyed, so the next replay of this match opens without rebuilding anything or recompiling shaders.
     const dispose = () => {
+      if (disposed) return; disposed = true;
       observer?.disconnect(); controller.current = null; releaseFigures(); releaseArena(); unbind.forEach(f => f());
       geometries.forEach(g => g.dispose()); materials.forEach(m => m.dispose()); textures.forEach(t => t.dispose());
       if (renderer) { renderer.domElement.remove(); releaseRenderer(renderer); }
     };
-    if (props.flat) { live.current.failed = true; setFailed(true); return () => { stopped = true; }; }
+    if (props.flat) { live.current.failed = true; live.current.ready = true; setFailed(true); callbacks.current.onReady?.(true); return () => { stopped = true; }; }
     live.current.failed = false; setFailed(false);
+    const fallback = () => {
+      if (stopped) return;
+      stopped = true; live.current.failed = true; live.current.ready = true;
+      setFailed(true); callbacks.current.onReady?.(true); dispose();
+    };
     try {
       const preset = QUALITY[quality];
       renderer = acquireRenderer();
@@ -125,7 +135,7 @@ export function ReplayScene(props: Props) {
       renderer.setPixelRatio(ratio);
       renderer.setClearColor('#081421', 1);
       element.appendChild(renderer.domElement);
-      const lost = (e: Event) => { e.preventDefault(); if (!stopped) { live.current.failed = true; setFailed(true); } };
+      const lost = (e: Event) => { e.preventDefault(); fallback(); };
       const canvasNode = renderer.domElement;
       canvasNode.addEventListener('webglcontextlost', lost);
       unbind.push(() => canvasNode.removeEventListener('webglcontextlost', lost));
@@ -223,36 +233,41 @@ export function ReplayScene(props: Props) {
       // Rigged figures from the replay cache. Figures built just now get their shaders compiled off the main
       // thread (KHR_parallel_shader_compile) before they replace the stand-ins, so the picture never stalls.
       let ready = false, sceneCompiled = false;
-      let figuresPending = modelLoaded();
+      let figuresPending = true; // Cold model loading is part of readiness too.
       const show = () => {
         if (stopped || ready || !sceneCompiled || figuresPending) return;
-        ready = true; resize(); callbacks.current.onReady?.(true);
+        ready = true; resize(); live.current.ready = true; callbacks.current.onReady?.(true);
       };
       loadModel().then(({ mod, template }) => {
         if (stopped || !renderer) return;
         let t: ReturnType<typeof takeFigures>;
         try {
           t = takeFigures(mod, template, home, away, players, clip.tracks.map(track => ({ id: track.id, side: track.side, goalie: !!track.goalie })));
-        } catch { figuresPending = false; show(); return; }
+        } catch { fallback(); return; }
         releaseFigures = t.release;
         const attach = () => {
           if (stopped) return;
           t.figures.forEach((figure, i) => actors[i].group.add(figure.root));
-          figures = t.figures; setRigged(true);
+          figures = t.figures; posedAt = null; figures.forEach(f => f.resetMotion()); setRigged(true);
           actors.forEach((a, i) => a.group.children.forEach(c => { if (c !== t.figures[i].root) c.visible = false; }));
           figuresPending = false; show(); requestDraw();
         };
         if (!t.fresh.length) { attach(); return; }
         const staging = new T.Scene(); t.fresh.forEach(f => staging.add(f.root));
-        compileScene(renderer, staging, camera, scene, !!reflector).then(attach);
-      }).catch(() => { figuresPending = false; show(); /* keep the simple figures */ });
+        compileScene(renderer, staging, camera, scene, !!reflector).then(attach).catch(fallback);
+      }).catch(fallback);
 
       const propMats = sharedProps();
       const puck = addMesh(scene, new T.CylinderGeometry(PUCK_R, PUCK_R, PUCK_H, 20), propMats.puck);
       const puckShadow = addMesh(scene, new T.CircleGeometry(PUCK_R * 1.5, 16), propMats.puckShadow, 0, 0, 0, false); puckShadow.rotation.x = -Math.PI / 2;
       const trailGeometry = new T.BufferGeometry().setFromPoints(Array.from({ length: 18 }, () => new T.Vector3())); geometries.add(trailGeometry);
-      const trailMaterial = propMats.trail;
-      const trail = new T.Line(trailGeometry, trailMaterial); trail.frustumCulled = false; scene.add(trail);
+      const trailMaterial = propMats.trail.clone(); trailMaterial.depthTest = false; trailMaterial.depthWrite = false; materials.add(trailMaterial);
+      const trail = new T.Line(trailGeometry, trailMaterial); trail.frustumCulled = false; trail.renderOrder = 15; scene.add(trail);
+      const impact = goalImpact(clip);
+      const impactPosition = impact ? toWorld(impact) : null;
+      const markerMat = new T.MeshBasicMaterial({ color: '#ffbe42', transparent: true, opacity: .9, depthTest: false, depthWrite: false, side: T.DoubleSide }); materials.add(markerMat);
+      const marker = addMesh(scene, new T.RingGeometry(.09, .14, 28), markerMat);
+      marker.renderOrder = 20; marker.visible = false;
       const dir = attackDir(clip);
       lamp.position.set(dir * 27.5, 3, 0);
 
@@ -263,8 +278,8 @@ export function ReplayScene(props: Props) {
       const handOf = (track: { id: string; goalie?: boolean }): 1 | -1 => track.goalie ? (players[track.id]?.hand === 'R' ? -1 : 1) : (players[track.id]?.hand === 'L' ? -1 : 1);
       const puckWorld = new T.Vector3(), local = new T.Vector3(), vecUp = new T.Vector3(0, 1, 0), legacy = new T.Vector3();
       const ahead = .2 / Math.max(.5, clip.duration); // ±0.2 s window for headings and speeds
-      let exporting = false;
-      const update = (time: number, viewOverride?: ReplayView) => {
+      let exporting = false, posedAt: number | null = null, poseSeek = live.current.seek;
+      const update = (time: number, viewOverride?: ReplayView, drawFrame = true) => {
         if (stopped || !renderer) return;
         const view = viewOverride ?? viewFor(live.current.camera, clip, time);
         const p = samplePath(clip.puck, time), pw = toWorld(p);
@@ -276,7 +291,7 @@ export function ReplayScene(props: Props) {
         // Who has the puck on his stick: the skater whose blade zone is closest to it cups it with the blade;
         // others close by only reach toward it (a poke), so two blades never sit on one puck.
         let carrierW = 0;
-        const poses: { figure: PlayerFigure; args: [number, number, number | undefined, number, number, T.Vector3 | null, number]; kind?: ReleaseKind; deke: number; gait?: Gait; style?: SkateStyle }[] = [];
+        const poses: { figure: PlayerFigure; args: [number, number, number | undefined, number, number, T.Vector3 | null, number]; kind?: ReleaseKind; receive: number; deke: number; gait?: Gait; style?: SkateStyle }[] = [];
         actors.forEach(({ track, group, legs, stick, torso, glove, distance }, index) => {
           const pos = sampleSmooth(track.keys, time), w = toWorld(pos);
           group.position.set(w.x, 0, w.z); group.rotation.set(0, 0, 0); group.scale.set(1, 1, 1);
@@ -364,7 +379,7 @@ export function ReplayScene(props: Props) {
               stepGait(gait, { speed: v, prevSpeed: v0, fwd: vx * ch - vz * sh, lat: -vx * sh - vz * ch, turn: v > 1 && v0 > 1 ? angleDiff(h0, h1) * 30 : 0, carrier: carrierAt(plan, time)?.id === track.id, busy: shot !== undefined || cheer > 0 }, 1 / 30);
               q0 = q1; q1 = q2; v0 = v;
             }
-            poses.push({ figure, args: [phase, amp, shot, cheer, bank, reach, reachWeight], kind: rel?.rel.kind, deke: deke && deke.id === track.id ? deke.offset : 0, gait, style });
+            poses.push({ figure, args: [phase, amp, shot, cheer, bank, reach, reachWeight], kind: rel?.rel.kind, receive: replayReception(clip, plan, track.id, time), deke: deke && deke.id === track.id ? deke.offset : 0, gait, style });
             return;
           }
           group.position.y = Math.abs(Math.sin(time * 65 + index)) * .045 * (time < clip.goal ? 1 : .3);
@@ -376,11 +391,12 @@ export function ReplayScene(props: Props) {
             group.rotation.z = time > clip.goal ? Math.sin((time - clip.goal) * 10) * .08 : 0;
           }
         });
-        for (const { figure, args: [phase, amp, shot, cheer, bank, reach, w], kind, deke: dk, gait, style } of poses) {
-          figure.skate(phase, amp, shot, cheer, { bank, reach, reachWeight: w >= carrierW - 1e-6 ? w : w * .35, kind, deke: dk, gait, style, now: time * clip.duration });
+        for (const { figure, args: [phase, amp, shot, cheer, bank, reach, w], kind, receive, deke: dk, gait, style } of poses) {
+          figure.skate(phase, amp, shot, cheer, { bank, reach, reachWeight: w >= carrierW - 1e-6 ? w : w * .35, receive, kind, deke: dk, gait, style, now: time * clip.duration });
         }
+        if (!drawFrame) return;
         const attr = trailGeometry.getAttribute('position');
-        for (let i = 0; i < 18; i++) { const v = toWorld(samplePath(clip.puck, Math.max(0, time - i * .0025))); attr.setXYZ(i, v.x, v.y + PUCK_H, v.z); } attr.needsUpdate = true;
+        for (let i = 0; i < 18; i++) { const v = toWorld(samplePath(clip.puck, Math.max(0, time - i * .008 / dur))); attr.setXYZ(i, v.x, v.y + PUCK_H, v.z); } attr.needsUpdate = true;
         // The trail only shows a flying puck (shots and hard passes), not a carried one.
         const prev = toWorld(samplePath(clip.puck, Math.max(0, time - .01)));
         trail.visible = Math.hypot(pw.x - prev.x, pw.z - prev.z) / Math.max(.001, .01 * clip.duration) > 14;
@@ -392,22 +408,35 @@ export function ReplayScene(props: Props) {
         // Key light and its shadow map follow what the camera looks at.
         sun.position.set(pose.look.x + 8, 25, pose.look.z + 12); sun.target.position.set(pose.look.x, 0, pose.look.z); sun.target.updateMatrixWorld();
         camera.updateMatrixWorld();
+        marker.visible = !!impact && time >= impact.t && (time - impact.t) * dur <= 1.4;
+        if (impactPosition) {
+          marker.position.set(impactPosition.x, impactPosition.y + PUCK_H / 2, impactPosition.z);
+          marker.quaternion.copy(camera.quaternion);
+          marker.scale.setScalar(1 + .15 * Math.sin((time - (impact?.t ?? 0)) * dur * 12));
+        }
         renderReflection();
         arena.view(camera); arena.lights(1); arena.tick(performance.now());
         renderer.render(scene, camera);
+      };
+      const renderAt = (time: number, view?: ReplayView) => {
+        const steps = replayPoseSteps(posedAt, time, dur, poseSeek !== live.current.seek);
+        if (steps.reset) figures?.forEach(f => f.resetMotion());
+        poseSeek = live.current.seek;
+        steps.times.forEach((t, i) => update(t, view, i === steps.times.length - 1));
+        posedAt = time;
       };
       const resize = () => {
         if (!renderer || exporting) return;
         const w = Math.max(1, element.clientWidth), h = Math.max(1, element.clientHeight);
         renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
         sizeReflection(w * ratio, h * ratio);
-        if (ready) update(live.current.time);
+        if (ready) renderAt(live.current.time);
       };
       observer = new ResizeObserver(resize); observer.observe(element); resize();
       // Shaders of the arena and the stand-ins compile in the background; the first frame waits for them.
-      compileScene(renderer, scene, camera, null, !!reflector).finally(() => { sceneCompiled = true; show(); });
-      // Never wait forever (a driver without parallel compile, a slow phone): show what is there after 4 s.
-      const giveUp = setTimeout(() => { sceneCompiled = true; figuresPending = false; show(); }, 4000);
+      compileScene(renderer, scene, camera, null, !!reflector).then(() => { sceneCompiled = true; show(); }).catch(fallback);
+      // Never start a blank/mid-animation 3D clip: a failed/slow driver falls back to a playable 2D replay.
+      const giveUp = setTimeout(() => { if (!ready) fallback(); }, 30000);
       unbind.push(() => clearTimeout(giveUp));
       // Frame-time governor for the adaptive resolution (as in the live 3D match): measured against the display's
       // refresh — a 60 Hz screen never gets under 15 ms and used to stay blurred after one slow moment — and never
@@ -418,7 +447,7 @@ export function ReplayScene(props: Props) {
       controller.current = (time: number) => {
         const now = performance.now(), dt = now - lastFrame; lastFrame = now;
         if (exporting || !ready) return;
-        update(time);
+        try { renderAt(time); } catch { fallback(); return; }
         if (preset.adaptive && dt > 0 && dt < 250) {
           base = Math.min(base * 1.0005, Math.max(4, dt));
           if (dt > Math.max(base * 1.7, 26)) { slow++; fast = Math.max(0, fast - 2); } else if (dt < base * 1.2) { fast++; slow = Math.max(0, slow - 1); } else { slow = Math.max(0, slow - 1); }
@@ -435,13 +464,13 @@ export function ReplayScene(props: Props) {
       if (props.exporter) props.exporter.current = {
         begin: (w, h, options) => {
           if (!renderer) return;
-          exporting = true; renderer.setPixelRatio(1); renderer.setSize(w, h, false);
+          exporting = true; posedAt = null; renderer.setPixelRatio(1); renderer.setSize(w, h, false);
           camera.aspect = w / h; camera.updateProjectionMatrix();
           skipReflection = !!options?.fast;
           if (options?.fast) setShadow(Math.min(1024, preset.shadow)); else sizeReflection(w, h);
         },
-        frame: (time, view) => { update(time, view); return renderer!.domElement; },
-        end: () => { if (!renderer) return; exporting = false; skipReflection = false; setShadow(preset.shadow); renderer.setPixelRatio(ratio); resize(); },
+        frame: (time, view) => { renderAt(time, view); return renderer!.domElement; },
+        end: () => { if (!renderer) return; exporting = false; posedAt = null; skipReflection = false; setShadow(preset.shadow); renderer.setPixelRatio(ratio); resize(); },
       };
       const exporterRef = props.exporter;
       unbind.push(() => { if (exporterRef) exporterRef.current = null; });
@@ -459,9 +488,7 @@ export function ReplayScene(props: Props) {
       canvasEl.addEventListener('touchmove', touchMove, { passive: false });
       canvasEl.addEventListener('touchend', touchEnd);
       unbind.push(() => { canvasEl.removeEventListener('wheel', wheel); canvasEl.removeEventListener('touchstart', touchStart); canvasEl.removeEventListener('touchmove', touchMove); canvasEl.removeEventListener('touchend', touchEnd); });
-    } catch {
-      live.current.failed = true; setFailed(true); dispose();
-    }
+    } catch { fallback(); }
     return () => { stopped = true; if (draw.current) cancelAnimationFrame(draw.current); draw.current = 0; dispose(); setRigged(false); callbacks.current.onReady?.(false); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [clip, home, away, players, quality, props.flat]);
@@ -487,8 +514,9 @@ export function ReplayScene(props: Props) {
     };
     const tick = (now: number) => {
       const dt = Math.min(.1, (now - last) / 1000); last = now;
+      if (!live.current.ready) { raf = requestAnimationFrame(tick); return; }
       const before = live.current.time;
-      const t = Math.min(1, before + dt * speed / Math.max(.5, clip.duration));
+      const t = advanceReplay(clip, before, dt, speed, live.current.camera);
       live.current.time = t;
       controller.current?.(t);
       report(t, now, t >= 1 || (before < clip.goal && t >= clip.goal));

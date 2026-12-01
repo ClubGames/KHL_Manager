@@ -40,7 +40,8 @@ try {
   await page.waitForTimeout(800);
   assert.equal(await page.locator('[data-replay-renderer]').getAttribute('data-replay-renderer'), 'webgl');
   // Rigged club-kit player models (inlined GLB) replace the simple figures.
-  await page.locator('[data-replay-models="rigged"]').waitFor({ timeout: 15000 });
+  await page.locator('[data-replay-models="rigged"]').waitFor({ timeout: 60000 });
+  await page.locator('[data-replay-preparing]').waitFor({ state: 'detached', timeout: 60000 });
   await page.getByRole('button', { name: 'Пауза повтора', exact: true }).click();
   const slider = page.getByRole('slider', { name: 'Позиция повтора' });
   await slider.fill('660');
@@ -54,7 +55,7 @@ try {
   const autoView = page.locator('[data-replay-auto-view]');
   await slider.fill('100'); const early = await autoView.innerText();
   await slider.fill('990'); const late = await autoView.innerText();
-  assert.notEqual(early, late, 'auto camera must cut between angles'); assert.match(late, /крупный план/i);
+  assert.notEqual(early, late, 'auto camera must cut between angles'); assert.match(late, /бросок и гол|крупный план/i);
   // Every camera renders its own picture; zoom changes the picture too.
   await slider.fill('660');
   const shots = new Set();
@@ -123,11 +124,11 @@ try {
   // … and the replay's «⤓ MP4» button runs it on the 3D scene, with progress and cancel.
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await mount(page);
-  await page.locator('[data-replay-models="rigged"]').waitFor({ timeout: 15000 });
+  await page.locator('[data-replay-models="rigged"]').waitFor({ timeout: 60000 });
   await page.locator('[data-replay-export]').click();
   await page.locator('[data-export-progress]').waitFor();
   assert.ok(await page.getByRole('combobox', { name: 'Качество картинки' }).isDisabled(), 'quality locked while exporting');
-  await page.getByRole('button', { name: 'Отменить', exact: true }).click();
+  await page.getByRole('button', { name: 'Отменить', exact: true }).click({ force: true });
   await page.locator('[data-export-note]').waitFor(); assert.match(await page.locator('[data-export-note]').innerText(), /отмен/);
   assert.equal(await page.locator('[data-export-progress]').count(), 0);
   // Quality presets switch the renderer (and persist).

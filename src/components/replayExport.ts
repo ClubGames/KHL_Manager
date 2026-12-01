@@ -55,12 +55,11 @@ export function exportTimeline(clip: ReplayClip, camera: ReplayCamera, fps: numb
   if (!slowmo) return out;
   const s = (sec: number) => sec / clip.duration, speed = .35;
   const from = Math.max(0, clip.release - s(1.3)), to = Math.min(1, clip.goal + s(.7));
-  const live = viewFor(camera, clip, clip.release);
-  const replayView: ReplayView = camera !== 'auto' ? camera : live === 'end' || live === 'chase' ? 'net' : 'end';
+  const replayView: ReplayView = camera !== 'auto' ? camera : 'finish';
   // A short hold on the last live frame, then the slow-motion replay.
   for (let i = 0; i < Math.round(fps * .4); i++) out.push({ ...out[out.length - 1] });
   const m = Math.max(1, Math.round(((to - from) * clip.duration / speed) * fps));
-  for (let i = 0; i <= m; i++) out.push({ time: from + (to - from) * (i / m), view: i / m > .78 && camera === 'auto' ? 'goal' : replayView, replay: true, speed });
+  for (let i = 0; i <= m; i++) out.push({ time: from + (to - from) * (i / m), view: replayView, replay: true, speed });
   return out;
 }
 

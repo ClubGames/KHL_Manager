@@ -8,19 +8,20 @@
 </style>
 <header><b>Профили хвата · реальная модель</b>
 <label>Хват <select id="hand"><option value="R">Правый</option><option value="L">Левый</option></select></label>
-<label>Камера <select id="view"><option value="front">Спереди</option><option value="side">Сбоку</option><option value="top">Сверху</option><option value="gloves">Кисти крупно</option></select></label>
-<button id="pause">Пауза</button><label>Цикл <input id="time" type="range" min="0" max="4" step=".01" value="0"></label>
+<label>Камера <select id="view"><option value="front">Спереди</option><option value="side">Сбоку</option><option value="top">Сверху</option><option value="threeQuarter">3/4</option><option value="gloves">Кисти крупно</option></select></label>
+<label>Вбрасывание <select id="draw"><option value="forehand">Удобная сторона</option><option value="backhand">Неудобная сторона</option></select></label>
+<label><input id="moving" type="checkbox"> Катание</label>
+<button id="pause">Продолжить</button><label>Цикл <input id="time" type="range" min="0" max="4" step=".01" value="0"></label>
 <label><input id="axes" type="checkbox"> Оси перчаток</label><span id="error"></span></header>
 <main></main>
-<footer>Все шесть поз показаны одновременно. Хват и расстояния измеряются после IK, сглаживания и коррекции пересечений. Зазор — расстояние от центра перчатки до древка, не до поверхности пальцев. Оси: красная — вдоль пальцев, зелёная — ось нормали ладони, синяя — поперёк ладони. У пальцев и большого пальца по два звена. Их подстройка по поверхности ограничена достижимостью; «потерян контакт» не означает намеренное отпускание.</footer>
+<footer>Все десять поз показаны одновременно. Хват и расстояния измеряются после IK, сглаживания и коррекции пересечений. Зазор — расстояние от локальной точки захвата ладони до древка, не до поверхности пальцев. Оси: красная — вдоль пальцев, зелёная — ось нормали ладони, синяя — поперёк ладони. У пальцев и большого пальца по два звена. Их подстройка по поверхности ограничена достижимостью; «потерян контакт» не означает намеренное отпускание.</footer>
 <script type="module">
 import * as T from 'three';
 import { loadPlayerTemplate, PlayerFigure } from '/src/components/playerModel.ts';
-import { releaseAt, WINDUP, FOLLOW } from '/src/components/replayMotion.ts';
-import { NO_GAIT } from '/src/components/skateGait.ts';
+import { GRIP_SCENARIOS, gripScenario } from './gripScenarios.ts';
+import { replayPoseSteps } from '/src/components/replayPlayback.ts';
 import { segmentGap } from '/src/components/limbClearance.ts';
-import { handledOffset } from '/src/game/stickHandling.ts';
-const modes = [['carry','Катание с шайбой'],['handling','Обработка шайбы'],['wrist','Кистевой бросок'],['slap','Щелчок'],['oneHanded','Одна рука'],['faceoff','Вбрасывание']];
+const modes = GRIP_SCENARIOS;
 const kit = { jersey:'#bd252a',trim:'#fff',trim2:'#151b22',pants:'#1a1f27',socks:'#bd252a',sockTrim:'#fff',helmet:'#bd252a',glove:'#1a1f27',number:'17',numberFill:'#fff',numberStroke:'#000' };
 const template = await loadPlayerTemplate();
 const hand = document.querySelector('#hand'), view = document.querySelector('#view'), slider = document.querySelector('#time');
@@ -38,7 +39,7 @@ for (const [mode, label] of modes) {
   const camera = new T.PerspectiveCamera(38,1,.01,50);
   cards.push({mode,article,measure,renderer,scene,camera,figure:null,axes:[]});
 }
-let time=0, paused=false, manual=false, last=performance.now(), errors=[];
+let time=0, paused=true, manual=false, last=performance.now(), errors=[];
 function reset() {
   for (const c of cards) {
     if(c.figure){c.scene.remove(c.figure.root);c.figure.dispose();}
@@ -49,24 +50,17 @@ function reset() {
   time=0;
 }
 function pose(c,t) {
-  const sign=hand.value==='R'?1:-1, opts={now:t,reach:new T.Vector3(-.4*sign,0,1),reachWeight:1};let shot;
-  if(c.mode==='handling'){opts.handle=Math.sin(t*2.1);opts.reach.x=-handledOffset(sign,opts.handle);}
-  if(c.mode==='wrist'||c.mode==='slap'){
-    const kind=c.mode,plan={releases:[{id:'p',t:1.6/4,kind,windup:WINDUP[kind],follow:FOLLOW[kind]}]};
-    const r=releaseAt(plan,'p',t/4,4);if(r&&r.s>=-1&&r.s<=1.9)shot=r.s;opts.kind=kind;
-  }
-  if(c.mode==='faceoff'){opts.faceoff=1;opts.reach=null;opts.reachWeight=0;}
-  if(c.mode==='oneHanded'){opts.gait={...NO_GAIT,oneHand:1};opts.reach=null;opts.reachWeight=0;}
-  c.figure.skate(t*6,c.mode==='faceoff'?0:.4,shot,0,opts);c.figure.root.updateMatrixWorld(true);
+  c.figure.skate(...gripScenario(c.mode,hand.value,t,document.querySelector('#moving').checked,document.querySelector('#draw').value));
+  c.figure.root.updateMatrixWorld(true);
 }
 function render() {
   for (const c of cards) {
     pose(c,time);
-    const w=c.article.clientWidth,h=c.article.clientHeight;c.renderer.setSize(w,h,false);c.camera.aspect=w/h;
-    const eye=view.value==='side'?[3.7,1.45,.65]:view.value==='top'?[.001,4.6,.6]:view.value==='gloves'?[.75,1.22,1.85]:[.8,1.6,4.1];
+    const w=c.article.clientWidth,h=c.article.clientHeight;if(c.renderer.domElement.clientWidth!==w||c.renderer.domElement.height!==Math.round(h*c.renderer.getPixelRatio()))c.renderer.setSize(w,h,false);c.camera.aspect=w/h;
+    const eye=view.value==='side'?[3.7,1.45,.65]:view.value==='top'?[.001,4.6,.6]:view.value==='gloves'?[.75,1.22,1.85]:view.value==='threeQuarter'?[2.8,2.2,3.1]:[0,1.6,4.1];
     c.camera.position.set(...eye);c.camera.up.set(0,1,0);c.camera.lookAt(0,view.value==='gloves'?1.05:.85,view.value==='gloves'?.4:.25);c.camera.updateProjectionMatrix();
     c.axes.forEach(a=>a.visible=document.querySelector('#axes').checked);
-    const f=c.figure, p=sd=>f.root.worldToLocal(f.gloveGrp[sd].children[0].getWorldPosition(new T.Vector3()));
+    const f=c.figure, p=sd=>f.root.worldToLocal(f.gloveModel[sd].contact.getWorldPosition(new T.Vector3()));
     const [a,b]=[-.5,.5].map(y=>f.root.worldToLocal(new T.Vector3(0,y,0).applyMatrix4(f.shaft.matrixWorld)));
     const top=p(hand.value==='R'?'L':'R'),low=p(hand.value),dir=b.clone().sub(a).normalize();
     const gap=Math.abs(top.clone().sub(low).dot(dir));
@@ -76,12 +70,20 @@ function render() {
     c.renderer.render(c.scene,c.camera);
   }
 }
+function seek(t) {
+  time=t;
+  cards.forEach(c=>c.figure.resetMotion());
+  for(const step of replayPoseSteps(null,t/4,4).times)cards.forEach(c=>pose(c,step*4));
+  render();
+}
 reset();render();
+document.querySelector('#moving').onchange=()=>seek(time);
+document.querySelector('#draw').onchange=()=>seek(time);
 hand.onchange=()=>{reset();render();};view.onchange=()=>render();document.querySelector('#axes').onchange=()=>render();
 document.querySelector('#pause').onclick=()=>{paused=!paused;document.querySelector('#pause').textContent=paused?'Продолжить':'Пауза';};
-slider.oninput=()=>{paused=true;document.querySelector('#pause').textContent='Продолжить';time=+slider.value;cards.forEach(c=>c.figure.resetMotion());render();};
+slider.oninput=()=>{paused=true;document.querySelector('#pause').textContent='Продолжить';seek(+slider.value);};
 window.addEventListener('error',e=>{errors.push(e.message);document.querySelector('#error').textContent=e.message;});
-function draw(now){requestAnimationFrame(draw);const dt=Math.min(.05,(now-last)/1000);last=now;if(manual)return;if(!paused)time=(time+dt)%4;slider.value=time;render();}requestAnimationFrame(draw);
-window.stickGripPreview={cards,errors,manual:value=>manual=value,stepTo:t=>{time=t;cards.forEach(c=>pose(c,t));},poseAt:t=>{time=t;render();},setView:v=>{view.value=v;render();}};
+function draw(now){requestAnimationFrame(draw);const dt=Math.min(.05,(now-last)/1000);last=now;if(manual||paused)return;const next=(time+dt)%4;if(next<time)cards.forEach(c=>c.figure.resetMotion());time=next;slider.value=time;render();}requestAnimationFrame(draw);
+window.stickGripPreview={cards,errors,manual:value=>manual=value,stepTo:t=>{time=t;cards.forEach(c=>pose(c,t));},poseAt:t=>{time=t;render();},seek,setView:v=>{view.value=v;render();}};
 </script>
 </html>

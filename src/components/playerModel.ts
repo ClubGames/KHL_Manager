@@ -453,7 +453,16 @@ export class PlayerFigure {
   }
 
   /** Discard filtered presentation motion when scrubbing to an unrelated pose. */
-  resetMotion() { this.armMotion.reset(); this.carryMotion.reset(); this.gloveMotion.reset(); this.presentedGrip = null; this.gripRegrip = false; }
+  resetMotion() {
+    this.armMotion.reset(); this.carryMotion.reset(); this.gloveMotion.reset();
+    this.presentedGrip = null; this.presentedElbow = {}; this.gripRegrip = false;
+    this.fitClock = this.handClock = undefined; this.lastFit = null; this.fitHeel = null;
+    this.thrSm = this.freeSm = null; this.knobSide = 0;
+    this.armReq = []; this.armSm = { L: null, R: null }; this.elbowN = { L: null, R: null };
+    this.wrapSign = { L: 0, R: 0 }; this.wrapTurn = { L: null, R: null }; this.wrapRoll = {};
+    this.handRelease = { L: 0, R: 0 };
+    this.reset(); this.rig.updateMatrixWorld(true);
+  }
 
   private reset() { this.restLocal.forEach((q, bone) => bone.quaternion.copy(q)); this.flex = 0; this.fitGap = STICK_GRIPS.carry.gap; this.gripProfile = STICK_GRIPS.carry; this.rig.rotation.set(0, 0, 0); }
   /** The stick in his hands (or not: thrown away after the Cup, the Cup in his hands). */
@@ -653,7 +662,13 @@ export class PlayerFigure {
     this.shaft.position.copy(heel).addScaledVector(dir, L / 2); this.shaft.quaternion.setFromUnitVectors(Y, dir); this.shaft.scale.set(1, L, 1);
     // the flex: the shaft bowed back (its middle behind the line from the blade to the hands)
     const bow = vec(0, 0, -1).addScaledVector(dir, dir.z); if (bow.lengthSq() < 1e-4) bow.set(1, 0, 0); bow.normalize();
-    this.bend(this.flex, bow.clone().applyQuaternion(this.shaft.quaternion.clone().invert()));
+    // The upper shaft is held as one rigid contact frame by both palms.
+    // Flexing that segment through the gloves invalidates otherwise exact IK.
+    const lowerContact = presented && this.presentedGrip
+      ? this.presentedGrip.top.clone().sub(heel).dot(dir) - this.presentedGrip.gap
+      : fit?.low ?? L * .6;
+    const flexEnd = Math.max(.12, Math.min(.9, (lowerContact - .09) / L));
+    this.bend(this.flex, bow.clone().applyQuaternion(this.shaft.quaternion.clone().invert()), flexEnd);
     const flat = vec(dir.x, 0, dir.z); if (flat.lengthSq() < 1e-4) flat.set(0, 0, -1); flat.normalize();
     let toe = vec(-flat.z, 0, flat.x); if (toe.z * toeSign < 0 || (Math.abs(toe.z) < .05 && toe.x * xSign < 0)) toe.negate();
     // (tipped over: the blade flat on the ice — its toe across the shaft in the ice's plane, the same way round)
@@ -956,14 +971,16 @@ export class PlayerFigure {
     this.lastFit = { at: now, dir: dir.clone(), vel, ...fit, heel };
     return fit;
   }
-  /** Bows the shaft by `amount` (m at its middle) along `dirLocal` (the shaft's own frame); straight again at 0. */
-  private bend(amount: number, dirLocal: T.Vector3) {
+  /** Bows only the free lower shaft by `amount` metres; the upper grip segment stays rigid. */
+  private bend(amount: number, dirLocal: T.Vector3, flexEnd: number) {
     if (amount === 0 && this.bent === 0) return;
     const pos = this.shaft.geometry.getAttribute('position') as T.BufferAttribute;
     this.shaftRest ??= Float32Array.from(pos.array as Float32Array);
     const r = this.shaftRest;
     for (let i = 0; i < pos.count; i++) {
-      const y = r[i * 3 + 1], k = amount * Math.sin(Math.PI * (y + .5));
+      const y = r[i * 3 + 1], u = (y + .5) / flexEnd;
+      // Zero displacement AND tangent at the blade and below the grip zone.
+      const k = u > 0 && u < 1 ? amount * Math.sin(Math.PI * u) ** 2 : 0;
       pos.setXYZ(i, r[i * 3] + dirLocal.x * k, y, r[i * 3 + 2] + dirLocal.z * k);
     }
     pos.needsUpdate = true; this.bent = amount;
@@ -1158,7 +1175,7 @@ export class PlayerFigure {
     this.holdOn(topSd, g.top, topPole, g.dir, 1);
     this.holdOn(lowSd, low, lowPole, g.dir, 1 - free, (1 - .4 * loose) * this.gripProfile.lowerWrap);
     if (this.armClearance && free < .1) {
-      const palm = () => this.root.worldToLocal(this.gloveGrp[lowSd]!.children[0].getWorldPosition(new T.Vector3()));
+      const palm = () => this.root.worldToLocal((this.gloveModel[lowSd]?.contact ?? this.gloveGrp[lowSd]!.children[0]).getWorldPosition(new T.Vector3()));
       let best = low.clone(), error = palm().distanceTo(low);
       // Slide the lower glove up before letting it leave the shaft: a cross-body carry
       // needs a shorter grip than a windup. Do not pull a closed fist through the ribs.
@@ -1186,7 +1203,7 @@ export class PlayerFigure {
     if (on <= .01 || !this.gloveGrp[sd]) return;
     this.wrap(sd, dir, on * closed);
     // the fist's middle on the shaft: the wrist back from it, along the fingers
-    const hand = this.bones['Hand' + sd], fist = (this.gloveGrp[sd]!.children[0] as T.Object3D).getWorldPosition(new T.Vector3());
+    const hand = this.bones['Hand' + sd], fist = ((this.gloveModel[sd]?.contact ?? this.gloveGrp[sd]!.children[0]) as T.Object3D).getWorldPosition(new T.Vector3());
     const off = fist.sub(hand.getWorldPosition(new T.Vector3()));
     if (off.lengthSq() < 1e-6) return;
     off.setLength(FIST * on);
@@ -1309,7 +1326,7 @@ export class PlayerFigure {
    * tapped on the ice; opts.still 0…1 — the anthem: upright and quiet, the stick planted in front.
    * Everything is solved for a right shot and mirrored for a left one.
    */
-  skate(phase: number, amp: number, shot?: number, cheer = 0, opts: { /** 0..1 a centre set for the draw (not the other skaters) */ faceoff?: number; bank?: number; reach?: T.Vector3 | null; reachWeight?: number; kind?: ReleaseKind; deke?: number; check?: number; poke?: number; move?: LiveMove; moveT?: number; stagger?: number; down?: number; shake?: number; pump?: number; kneel?: number; bump?: number; t?: number; stance?: LiveStance; stanceT?: number; handle?: number; now?: number; walk?: number; slump?: number; noStick?: boolean; trophy?: number; pitch?: number; pitchLift?: number; gait?: Gait; style?: SkateStyle; jolt?: { x: number; z: number; k: number } | null; threat?: T.Vector3 | null; tight?: number; fallReach?: number; fall?: FallState & { kind: FallKind; side: 1 | -1 }; fight?: FightPose & { foe: T.Vector3 | null; righty: boolean }; idle?: number; look?: number; tap?: number; still?: number; seed?: number } = {}) {
+  skate(phase: number, amp: number, shot?: number, cheer = 0, opts: { /** 0..1 a centre set for the draw (not the other skaters) */ faceoff?: number; faceoffTechnique?: 'forehand' | 'backhand'; receive?: number; bank?: number; reach?: T.Vector3 | null; reachWeight?: number; kind?: ReleaseKind; deke?: number; check?: number; poke?: number; move?: LiveMove; moveT?: number; stagger?: number; down?: number; shake?: number; pump?: number; kneel?: number; bump?: number; t?: number; stance?: LiveStance; stanceT?: number; handle?: number; now?: number; walk?: number; slump?: number; noStick?: boolean; trophy?: number; pitch?: number; pitchLift?: number; gait?: Gait; style?: SkateStyle; jolt?: { x: number; z: number; k: number } | null; threat?: T.Vector3 | null; tight?: number; fallReach?: number; fall?: FallState & { kind: FallKind; side: 1 | -1 }; fight?: FightPose & { foe: T.Vector3 | null; righty: boolean }; idle?: number; look?: number; tap?: number; still?: number; seed?: number } = {}) {
     const smoothArms = !this.kit.goalie && !this.kit.official && !opts.noStick && !(opts.trophy && opts.trophy > 0)
       && opts.move !== 'fight' && !opts.fall && (opts.down ?? 0) < .05;
     // Do not even regenerate targets while paused: that mutates warm-start / wrist
@@ -1440,6 +1457,7 @@ export class PlayerFigure {
     const back = kind === 'backhand';
     // the weight: onto the back skate in the load, over onto the front one through the release (right-shot frame: the
     // back skate is on the forehand side, −x; a backhand the other way round); `shift` + = toward the front skate
+    const receiving = this.armClearance ? smooth(clamp01(opts.receive ?? 0)) * (1 - Math.max(load, follow)) : 0;
     const shotW = kind === 'pass' || kind === 'tip' ? .4 : 1, shift = (-.8 * load + follow) * Math.min(1.15, size) * shotW * (back ? -1 : 1);
     this.rig.position.set(.035 * Math.sin(phase) * lerp(amp, .7, walk) * (1 - cheer) * (1 - gStop) + bank * .1 + (opts.deke ?? 0) * .12 + wob * .08 + hip * .12 * m + gShuf * .05
       + shift * .085 * m + jx * jw * .1 + fid * .045 * sway, LIFT - crouch, -gStop * .06 + jz * jw * .08);
@@ -1565,12 +1583,13 @@ export class PlayerFigure {
       carryTop = mixV(carryTop, vec(.1 + target.x * .25, 1.02 - crouch, .22 + target.z * .1), smooth(reachW) * .6);
     }
     if (faceoff > 0) {
-      const readyBlade = vec(-.3, 0, .9);
+      const backDraw = opts.faceoffTechnique === 'backhand';
+      const readyBlade = vec(backDraw ? .12 : -.3, 0, .9);
       // Set beside the dot, then contest the dropped puck without snapping
       // across the centreline and switching to the far-side elbow solution.
       if (opts.reach) readyBlade.lerp(vec(Math.max(-.6, Math.min(.3, opts.reach.x * m - .22)), 0, Math.max(.6, Math.min(1.1, opts.reach.z - .08))), smooth(reachW));
       carry = mixV(carry, readyBlade, faceoff);
-      carryTop = mixV(carryTop, vec(.24, .94 - crouch, .22), faceoff);
+      carryTop = mixV(carryTop, vec(backDraw ? .1 : .24, .94 - crouch, .22), faceoff);
     }
     if (chk > 0) { carry = mixV(carry, vec(-.38, 0, .62), chk); carryTop = mixV(carryTop, vec(.05, .95 - crouch, .28), chk); }
     if (poke > 0) { carry = mixV(carry, vec(-.25, 0, 1.85), poke); carryTop = mixV(carryTop, vec(.05, .98 - crouch, .78), poke); }
@@ -1724,6 +1743,12 @@ export class PlayerFigure {
       // dejected: the blade dragged along the ice close in, the knob low
       carry = mixV(carry, vec(-.38, 0, .78), slump * .7); carryTop = mixV(carryTop, vec(.12, .86 - crouch, .22), slump * .7);
     }
+    // Give with an arriving pass through the wrists/elbows; the authoritative
+    // puck stays untouched. A blade tracking it keeps its world-space target.
+    if (receiving > 0) {
+      carryTop.z -= .045 * receiving;
+      if (!opts.reach) carry.z -= .08 * receiving;
+    }
     let heel = carry, top = carryTop;
     if (load > 0) {
       let wind: T.Vector3, windTop: T.Vector3;
@@ -1779,7 +1804,7 @@ export class PlayerFigure {
       // Profiles author technique; IK still decides what is reachable, and the
       // priority-based requests below may release a hand for contact or a gesture.
       this.gripProfile = this.armClearance ? sampleStickGrip({ kind, load, follow, faceoff,
-        handling: Math.max(Math.abs(hdl), toe, btw), poke: Math.max(poke, rch), oneHanded: freeW }) : STICK_GRIPS.carry;
+        handling: Math.max(Math.abs(hdl), toe, btw), protection: prot, receiving, poke: Math.max(poke, rch), oneHanded: freeW }) : STICK_GRIPS.carry;
       this.fitClock = opts.now; this.fitEase = shot !== undefined ? .02 : mv ? .03 : .09;
       this.fitClose = mv ? 0 : shot !== undefined ? 1 : carryK; this.fitKnob = shot !== undefined ? .14 : .08;
       this.fitGap = this.gripProfile.gap;
@@ -1862,12 +1887,12 @@ export class PlayerFigure {
       }
     }
     this.resolveArms(opts.now);
-    // A wrist windup with possession still cups the physical puck: use the same
-    // presentation air buffer as tracking it in carry, not the larger free-action
-    // buffer that can lever a cold cross-body pose upright. Hard guards are unchanged.
-    const tracking = (faceoff > .01 || (opts.reachWeight ?? 0) >= .99)
+    // Ready/carry and a wrist load with possession use the tracking air buffer.
+    // The larger free-action buffer can lever a neutral shaft upright and force
+    // the top hand far below the knob. Hard body/limb guards remain unchanged.
+    const tracking = (faceoff > .01 || (opts.reachWeight ?? 0) >= .99 || shot === undefined)
       && (shot === undefined || (kind === 'wrist' && shot < 0)) && !opts.move && !opts.stance;
-    const closedGrip = !opts.move && !opts.stance && this.gripProfile.lowerWrap > .9
+    const closedGrip = !opts.move && (!opts.stance || opts.stance === 'protect') && this.gripProfile.lowerWrap > .9
       && this.handRelease.L < .01 && this.handRelease.R < .01;
     if (this.armClearance) this.presentArms(opts.now, tracking, faceoff, shot !== undefined && !opts.move && !opts.stance, closedGrip);
     else this.armMotion.reset();
@@ -1882,7 +1907,7 @@ export class PlayerFigure {
     this.root.updateWorldMatrix(true, true);
     const inv = this.root.getWorldQuaternion(new T.Quaternion()).invert();
     const topSd = this.topSd, lowSd = this.lowSd;
-    const palm = (sd: 'L' | 'R') => this.root.worldToLocal(this.gloveGrp[sd]!.children[0].getWorldPosition(new T.Vector3()));
+    const palm = (sd: 'L' | 'R') => this.root.worldToLocal((this.gloveModel[sd]?.contact ?? this.gloveGrp[sd]!.children[0]).getWorldPosition(new T.Vector3()));
     const topRaw = palm(topSd), lowRaw = palm(lowSd);
     const heel = this.root.worldToLocal(new T.Vector3(0, -.5, 0).applyMatrix4(this.shaft.matrixWorld));
     const end = this.root.worldToLocal(new T.Vector3(0, .5, 0).applyMatrix4(this.shaft.matrixWorld));
@@ -2037,7 +2062,10 @@ export class PlayerFigure {
       const best = solveGripContact({ top, dir: direction, gap: lerp(top.clone().sub(palm(lowSd)).dot(direction), this.fitGap, Math.max(planted, this.gripProfile.guidance)),
         choke: t, length: this.stickLength, arms: data, body: caps, obstacles: stickCaps,
         previous: this.presentedGrip, previousPoles: sides.map(sd => this.presentedElbow[sd]), dt });
-      if (best) {
+      // A returning palm being near the rod is not sufficient: its elbow must
+      // also be able to reach the common pose within this frame's speed bounds.
+      // Otherwise keep the existing bounded free-arm recovery for another tick.
+      if (best && (!this.gripRegrip || best.error < 1e-5)) {
         for (let i = 0; i < 2; i++) {
           const hand = this.bones['Hand' + sides[i]], world = this.root.getWorldQuaternion(new T.Quaternion()).multiply(best.orientations[i]);
           hand.quaternion.copy(hand.parent!.getWorldQuaternion(new T.Quaternion()).invert().multiply(world)); hand.updateMatrixWorld(true);
