@@ -49,6 +49,11 @@ try {
       const label = `${hand} ${fps} FPS ${kind} ${fromDraw ? 'from draw' : losePuck ? 'puck leaves at release' : 'from carry'} ${time.toFixed(3)} s`;
       assert.ok([...a.toArray(), ...b.toArray()].every(Number.isFinite), label);
       record('topGrip', segmentGap(top, top, a, b).distance, label);
+      for (const sd of ['L', 'R']) {
+        const channel = new Vector3(0, 0, 1).transformDirection(f.gloveGrp[sd].matrixWorld);
+        const shaftAxis = new Vector3(0, 1, 0).transformDirection(f.shaft.matrixWorld);
+        record('channelAngle', Math.acos(Math.min(1, Math.abs(channel.dot(shaftAxis)))), label);
+      }
       record('ice', -Math.min(a.y, b.y), label);
       for (const sd of ['L', 'R']) {
         const knee = P('LowerLeg' + sd);
@@ -82,11 +87,11 @@ try {
     f.dispose();
   }
   console.log(JSON.stringify({ frames, worst, byKind }, null, 2));
-  for (const [key, bound] of Object.entries({ topGrip: .01, lowerGrip: .145, lowerSeparation: .145, recoveryGrip: .04, shaft: .025, forearm: .04, legs: .02, ice: .005, handJump: .15, elbowJump: .15, shaftTurn: .36 })) {
+  for (const [key, bound] of Object.entries({ topGrip: .001, channelAngle: .001, lowerGrip: .001, lowerSeparation: .001, recoveryGrip: .001, shaft: .025, forearm: .04, legs: .02, ice: .005, handJump: .15, elbowJump: .15, shaftTurn: .36 })) {
     assert.ok((worst[key]?.value ?? 0) < bound, `${key}: ${JSON.stringify(worst[key])}`);
   }
-  // Passes must not inherit the more generous transient separation allowed for
-  // fast shots. Check ALL frames, including when the raw solver released a glove.
+  // Keep the action-specific historical bounds as well; the common 1 mm
+  // contact bound above now applies to ALL frames, including fast shots.
   for (const [kind, limit] of [['pass', .08], ['saucer', .09], ['tip', .055]]) {
     assert.ok(byKind[kind].lowerSeparation < limit, `${kind} loses its lower glove: ${byKind[kind].lowerSeparation}`);
   }

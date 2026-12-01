@@ -14,6 +14,7 @@ import { NO_GAIT, type Gait, type SkateStyle } from './skateGait';
 import { BLADE, bakeColors, bladeGeometry, shaftGeometry, stickLook } from './stickModel';
 import { armBend, segmentGap } from './limbClearance';
 import { ArmMotion } from './armMotion';
+import { solveGripContact, type GripContactFrame, type GripArm } from './gripContact';
 import { buildSkaterGlove, gripPalmRoll, type SkaterGlove } from './gloveModel';
 import { GRIP_LIMITS as GRIP, STICK_GRIPS, sampleStickGrip, type StickGripProfile } from './stickGrip';
 
@@ -310,6 +311,8 @@ export class PlayerFigure {
   /** The shoulders have their own clock: arm target generation happens later.
    * Filtering only the wrists still left a one-frame torso snap on possession. */
   private carryMotion = new ArmMotion();
+  private presentedGrip: GripContactFrame | null = null;
+  private gripRegrip = false;
   private presentedElbow: Partial<Record<'L' | 'R', T.Vector3>> = {};
   /** this frame's requests for the hands off the stick (want → resolveArms) */
   private armReq: { sd: 'L' | 'R'; prio: number; at: T.Vector3; pole: T.Vector3; w: number }[] = [];
@@ -440,7 +443,7 @@ export class PlayerFigure {
   }
 
   /** Discard filtered presentation motion when scrubbing to an unrelated pose. */
-  resetMotion() { this.armMotion.reset(); this.carryMotion.reset(); this.gloveMotion.reset(); }
+  resetMotion() { this.armMotion.reset(); this.carryMotion.reset(); this.gloveMotion.reset(); this.presentedGrip = null; this.gripRegrip = false; }
 
   private reset() { this.restLocal.forEach((q, bone) => bone.quaternion.copy(q)); this.flex = 0; this.fitGap = STICK_GRIPS.carry.gap; this.gripProfile = STICK_GRIPS.carry; this.rig.rotation.set(0, 0, 0); }
   /** The stick in his hands (or not: thrown away after the Cup, the Cup in his hands). */
@@ -1107,7 +1110,7 @@ export class PlayerFigure {
       const wrap = sd === this.lowSd ? this.gripProfile.lowerWrap : 1;
       const intentionalFree = !this.shaft.visible || this.bareNow[sd] || this.handRelease[sd] > .5 || wrap < .2;
       this.gripContacts[sd] = { distance, state: intentionalFree ? 'free'
-        : distance > .06 ? 'missed' : distance > .025 ? 'recovering' : wrap < .97 ? 'sliding' : 'held' };
+        : this.gripRegrip && distance > .025 ? 'recovering' : distance > .06 ? 'missed' : distance > .025 ? 'recovering' : wrap < .97 ? 'sliding' : 'held' };
       const target = on * wrap * (1 - this.handRelease[sd]);
       model.setClosure(this.gloveMotion.scalar(sd, target, dt, 4), this.shaft, dt);
     }
@@ -1431,10 +1434,10 @@ export class PlayerFigure {
     this.rig.position.set(.035 * Math.sin(phase) * lerp(amp, .7, walk) * (1 - cheer) * (1 - gStop) + bank * .1 + (opts.deke ?? 0) * .12 + wob * .08 + hip * .12 * m + gShuf * .05
       + shift * .085 * m + jx * jw * .1 + fid * .045 * sway, LIFT - crouch, -gStop * .06 + jz * jw * .08);
     // a body check turns the lead shoulder (the one away from the stick) into the man; a poke reaches with the top hand
-    // A wrist drag needs the lower shoulder forward over the puck. Sharing the
-    // slap-shot's closed-shoulder turn retracted it: IK bunched the gloves even
-    // though the grip profile requested a wider load. Hips still load separately.
-    const twist = ((back ? .45 : kind === 'wrist' ? .4 : -.55) * load + (back ? -.4 : .4) * follow) * size + deke * .5 + chk * .5 - poke * .3 + (carryLean * CARRY_TWIST + faceoff * .4) * (1 - walk)
+    // Keep the lower shoulder in both arms' working range. Full closed-chest
+    // windup shared by wrist/snap/slap retracted it until a two-hand grip became
+    // unreachable. Slap still has the overhead backswing; hips load separately.
+    const twist = ((back ? .45 : kind === 'wrist' ? .4 : kind === 'slap' ? .15 : kind === 'snap' ? .25 : -.55) * load + (back ? -.4 : .4) * follow) * size + deke * .5 + chk * .5 - poke * .3 + (carryLean * CARRY_TWIST + faceoff * .4) * (1 - walk)
       + toe * .3 + (mv === 'between' ? Math.sin(2 * Math.PI * mu) * .35 : 0) + hip * .9 + pin * .35 + wob * .3 - rch * .45
       - ot * .4 + hdl * .22 * m - prot * .55 * (1 - pDir) - pDir * tSgn * .75 * tLat + brd * .25 + cBow * .5 - tight * tSgn * .2 * tNear
       // the free arm's shoulder driven into the man (head, elbow, punches), the stick swung across (slash, trip)
@@ -1854,7 +1857,10 @@ export class PlayerFigure {
     // buffer that can lever a cold cross-body pose upright. Hard guards are unchanged.
     const tracking = (faceoff > .01 || (opts.reachWeight ?? 0) >= .99)
       && (shot === undefined || (kind === 'wrist' && shot < 0)) && !opts.move && !opts.stance;
-    if (this.armClearance) this.presentArms(opts.now, tracking, faceoff, shot !== undefined && !opts.move && !opts.stance); else this.armMotion.reset();
+    const closedGrip = !opts.move && !opts.stance && this.gripProfile.lowerWrap > .9
+      && this.handRelease.L < .01 && this.handRelease.R < .01;
+    if (this.armClearance) this.presentArms(opts.now, tracking, faceoff, shot !== undefined && !opts.move && !opts.stance, closedGrip);
+    else this.armMotion.reset();
     if (fp && fgt > 0) this.fightArms(fp, fgt, crouch, now);
     this.updateGloves(opts.now);
     this.fists();
@@ -1862,7 +1868,7 @@ export class PlayerFigure {
 
   /** Pose builders produce targets. A single temporal pass owns the displayed arms and
    * rigid stick; collision-search branches must never be written straight to the skin. */
-  private presentArms(now?: number, tracking = false, planted = 0, coupled = false) {
+  private presentArms(now?: number, tracking = false, planted = 0, coupled = false, closed = false) {
     this.root.updateWorldMatrix(true, true);
     const inv = this.root.getWorldQuaternion(new T.Quaternion()).invert();
     const topSd = this.topSd, lowSd = this.lowSd;
@@ -1875,7 +1881,7 @@ export class PlayerFigure {
     const holdingTarget = 1 - smooth(clamp01((distance(lowRaw) - .06) / .12));
     const topT = T.MathUtils.clamp(topRaw.clone().sub(heel).dot(dir), .4, this.stickLength * .97);
     const dt = this.armMotion.begin(now);
-    if (dt < 0) this.presentedElbow = {};
+    if (dt < 0) { this.presentedElbow = {}; this.presentedGrip = null; this.gripRegrip = false; }
     // Filter absolute character-space joint orientations before applying the hierarchy.
     const targets = new Map<string, T.Quaternion>();
     for (const sd of ['L', 'R']) for (const part of ['Shoulder', 'UpperArm', 'LowerArm', 'Hand']) {
@@ -2001,7 +2007,37 @@ export class PlayerFigure {
     // gloves and prop (which makes both gloves swim along/off the shaft).
     // The lower hand is a sliding IK contact on the SAME displayed shaft. It is
     // not independently chased toward last frame's target stick.
-    if (holding > .01) {
+    let contactFit = false;
+    // An explicit release may regrip only after the existing bounded free-arm
+    // motion has brought the palm back. Never teleport it onto the rod.
+    if (this.handRelease.L > .01 || this.handRelease.R > .01 || this.gripProfile.lowerWrap < .2) this.gripRegrip = true;
+    const returning = segmentGap(palm(lowSd), palm(lowSd), base, base.clone().addScaledVector(direction, this.stickLength)).distance;
+    if (closed && (!this.gripRegrip || returning < .025)) {
+      const sides = [topSd, lowSd] as const;
+      const armData = (sd: 'L' | 'R'): GripArm => {
+        const shoulder = P('UpperArm' + sd), wrist = P('Hand' + sd), elbow = P('LowerArm' + sd);
+        const a = shoulder.distanceTo(elbow), b = elbow.distanceTo(wrist);
+        // The coupled solve must not fold the elbow below 45 degrees merely
+        // to preserve contact. Bone lengths and the reach envelope stay fixed.
+        return { shoulder, offset: palm(sd).sub(wrist), min: Math.sqrt(a * a + b * b - 2 * a * b * Math.SQRT1_2) + .002, max: (a + b) * .995, a, b, elbow,
+          orientation: inv.clone().multiply(this.bones['Hand' + sd].getWorldQuaternion(new T.Quaternion())),
+          axis: Z.clone().applyQuaternion(inv.clone().multiply(this.gloveGrp[sd]!.getWorldQuaternion(new T.Quaternion()))) };
+      };
+      const data: [GripArm, GripArm] = [armData(topSd), armData(lowSd)];
+      const best = solveGripContact({ top, dir: direction, gap: lerp(top.clone().sub(palm(lowSd)).dot(direction), this.fitGap, Math.max(planted, this.gripProfile.guidance)),
+        choke: t, length: this.stickLength, arms: data, body: caps, obstacles: stickCaps,
+        previous: this.presentedGrip, previousPoles: sides.map(sd => this.presentedElbow[sd]), dt });
+      if (best) {
+        for (let i = 0; i < 2; i++) {
+          const hand = this.bones['Hand' + sides[i]], world = this.root.getWorldQuaternion(new T.Quaternion()).multiply(best.orientations[i]);
+          hand.quaternion.copy(hand.parent!.getWorldQuaternion(new T.Quaternion()).invert().multiply(world)); hand.updateMatrixWorld(true);
+          apply(sides[i], best.targets[i], best.poles[i]);
+        }
+        top.copy(palm(topSd)); direction.copy(best.fit.dir); t = best.fit.choke;
+        base.copy(top).addScaledVector(direction, -t); contactFit = true; this.gripRegrip = false;
+      }
+    }
+    if (holding > .01 && !contactFit) {
       const sh = P('UpperArm' + lowSd), elbow = P('LowerArm' + lowSd), wrist = P('Hand' + lowSd), palmNow = palm(lowSd);
       // Slide along the shaft to stay inside the lower arm's reachable sphere.
       // Projecting only the old palm can ask IK for an unreachable cross-body grip.
@@ -2028,6 +2064,7 @@ export class PlayerFigure {
       n.addScaledVector(axis, -n.dot(axis));
       if (n.lengthSq() > .0001) this.presentedElbow[sd] = n.normalize();
     }
+    this.presentedGrip = { top: palm(topSd), dir: direction.clone(), gap: T.MathUtils.clamp(palm(topSd).sub(palm(lowSd)).dot(direction), GRIP.near, GRIP.far), wrists: [P('Hand' + topSd), P('Hand' + lowSd)], elbows: [P('LowerArm' + topSd), P('LowerArm' + lowSd)], orientations: [topSd, lowSd].map(sd => inv.clone().multiply(this.bones['Hand' + sd].getWorldQuaternion(new T.Quaternion()))) };
     this.armMotion.acceptPoint('lower-contact', P('Hand' + lowSd));
     this.armMotion.acceptScalar('choke', t);
     this.armMotion.acceptStick(direction);

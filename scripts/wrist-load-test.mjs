@@ -41,8 +41,8 @@ try {
   }
   console.log({ frames, minLoadedGap, maxLoadedSeparation, maxLoadedAxisAngle });
   assert.ok(minLoadedGap > .21, `loaded grip collapsed: ${minLoadedGap}`);
-  assert.ok(maxLoadedSeparation < .065, `lower glove misses loaded shaft: ${maxLoadedSeparation}`);
+  assert.ok(maxLoadedSeparation < .001, `lower glove misses loaded shaft: ${maxLoadedSeparation}`);
   // Shaft alignment is necessary, but does NOT validate palm roll/thumb anatomy.
-  assert.ok(maxLoadedAxisAngle < .35, `displayed glove axis turned across shaft: ${maxLoadedAxisAngle}`);
+  assert.ok(maxLoadedAxisAngle < .001, `displayed glove axis turned across shaft: ${maxLoadedAxisAngle}`);
   console.log('✓ wrist load keeps both hands in front, separated and oriented along the displayed shaft, both hands at 30/60/120 FPS');
 } finally { await fixture.close(); }
