@@ -1725,14 +1725,14 @@ export class PlayerFigure {
       }
     }
     this.resolveArms(opts.now);
-    if (this.armClearance) this.presentArms(opts.now); else this.armMotion.reset();
+    if (this.armClearance) this.presentArms(opts.now, (opts.reachWeight ?? 0) >= .99 && shot === undefined && !opts.move && !opts.stance); else this.armMotion.reset();
     if (fp && fgt > 0) this.fightArms(fp, fgt, crouch, now);
     this.fists();
   }
 
   /** Pose builders produce targets. A single temporal pass owns the displayed arms and
    * rigid stick; collision-search branches must never be written straight to the skin. */
-  private presentArms(now?: number) {
+  private presentArms(now?: number, tracking = false) {
     this.root.updateWorldMatrix(true, true);
     const inv = this.root.getWorldQuaternion(new T.Quaternion()).invert();
     const topSd = this.topSd, lowSd = this.lowSd;
@@ -1807,11 +1807,13 @@ export class PlayerFigure {
     let direction = dir.clone();
     const holding = this.armMotion.scalar('holding', holdingTarget, dt, 7);
     let t = this.armMotion.scalar('choke', topT, dt, 1.6);
-    // Anticipate contact in the spring's TARGET, with a generous soft buffer. The
-    // hard constraint below is a last guard, not the driver of the animation.
+    // Anticipate contact in the spring's TARGET. Free actions get a generous
+    // buffer; when cupping a physical puck, that extra 10 cm inflated capsule
+    // pushed the heel far away during a cross-body transfer. Use 4.5 cm there
+    // (still outside the kit); all hard contact constraints below stay unchanged.
     for (let i = 0; i < 6; i++) for (const [a, b, radius] of stickCaps) {
       const base = top.clone().addScaledVector(direction, -t), end = base.clone().addScaledVector(direction, this.stickLength);
-      const n = segmentGap(base, end, a, b), need = radius + .1 - n.distance;
+      const n = segmentGap(base, end, a, b), need = radius + (tracking ? .045 : .1) - n.distance;
       const lever = n.s * this.stickLength - t;
       if (need <= 0 || Math.abs(lever) < .06) continue;
       if (n.push.lengthSq() < 1e-8) n.push.set(0, 0, 1);

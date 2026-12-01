@@ -165,7 +165,9 @@ function watchPrep(k: PlayRink, steps: number) {
       // the whistle has gone: the puck where the referee put it, nobody else out there, the shooter right behind it
       const sh = p.ps?.shooter;
       cur.puckOnSpot = Math.hypot(p.puck.x - 30, p.puck.y - 15) < 1.2;
-      cur.others = f.skaters.filter((x) => !x.goalie && x.id !== sh?.id).length;
+      // A penalized player remains represented in the frame, but in the box,
+      // not on the ice. He must not be counted as an extra penalty-shot skater.
+      cur.others = f.skaters.filter((x) => !x.goalie && !x.box && x.id !== sh?.id).length;
       cur.shooterGap = sh ? Math.hypot(sh.x - 30, sh.y - 15) : 99;
       cur = null;
     }
@@ -193,7 +195,9 @@ test('every attempt got ready as on TV: the others off, the puck put on the cent
 
 test('a penalty shot in a game: the call, everybody else off to the benches, the same set-up, then play on', () => {
   const [H, A] = pair(5);
-  const k = new PlayRink({ home: H, away: A, players: P, lineups: [H.lineup, A.lineup], userSide: null, kind: 'reg', periodMinutes: 20, seed: 11 });
+  // Award the tested penalty shot directly below. Incidental minors before the
+  // call would make the later five-a-side assertion depend on unrelated AI play.
+  const k = new PlayRink({ home: H, away: A, players: P, lineups: [H.lineup, A.lineup], userSide: null, kind: 'reg', periodMinutes: 20, seed: 11, rules: { penalties: false } });
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const p = k as any;
   for (let i = 0; i < 60 * 30; i++) k.advance(1 / 60);
