@@ -160,8 +160,10 @@ const GRIP = { near: .16, far: .5, gap: .3 } as const;
 /** The steepest a skater's stick is held in both hands with the blade on the ice (the sine of its rise: ~51°) — and how
  *  much steeper with the blade right by his skates, the bottom hand off it otherwise (up to ~73°, the knob kept low). */
 const STICK_FIT_RISE = .78, STICK_CLOSE_RISE = .2;
-/** carrying the puck: the torso bent down to the bottom hand's side (rad), and turned toward the stick (rad, twist) */
-const CARRY_BEND = .45, CARRY_TWIST = -.2;
+/** Carry: drop the lower-hand shoulder AND rotate it forward along the shaft.
+ * A negative twist retracted that shoulder: IK compensated by standing the stick
+ * upright and choking both gloves together instead of using a hockey end grip. */
+const CARRY_BEND = .3, CARRY_TWIST = .4;
 /** From the wrist to the middle of the fist round the shaft (m). */
 const FIST = .07;
 /** how long a glove takes to turn round on the shaft to grip it the other way along (s) */
@@ -305,6 +307,9 @@ export class PlayerFigure {
   /** Upright stick work only: falls, goalies and fights have their own contact constraints. */
   private armClearance = false;
   private armMotion = new ArmMotion();
+  /** The shoulders have their own clock: arm target generation happens later.
+   * Filtering only the wrists still left a one-frame torso snap on possession. */
+  private carryMotion = new ArmMotion();
   private presentedElbow: Partial<Record<'L' | 'R', T.Vector3>> = {};
   /** this frame's requests for the hands off the stick (want → resolveArms) */
   private armReq: { sd: 'L' | 'R'; prio: number; at: T.Vector3; pole: T.Vector3; w: number }[] = [];
@@ -423,6 +428,9 @@ export class PlayerFigure {
     if (kit.official) this.shaft.visible = this.blade.visible = false;
     this.rig.updateMatrixWorld(true);
   }
+
+  /** Discard filtered presentation motion when scrubbing to an unrelated pose. */
+  resetMotion() { this.armMotion.reset(); this.carryMotion.reset(); }
 
   private reset() { this.restLocal.forEach((q, bone) => bone.quaternion.copy(q)); this.flex = 0; this.rig.rotation.set(0, 0, 0); }
   /** The stick in his hands (or not: thrown away after the Cup, the Cup in his hands). */
@@ -641,8 +649,10 @@ export class PlayerFigure {
     // (where the hands are meant to go on it: the top hand's point, the bottom hand a natural gap below it) — with the
     // knob end up, the top hand no higher than a hand's breadth under his chest (a steep stick: he chokes down it, the
     // knob sticking up past the glove, rather than holding it up by his face; a shot's release the same)
+    // Upright hockey work needs the upper glove near the butt end. The old low
+    // ceiling forced a choked grip even when both wrists were easily reachable.
     const capY = heel.y > .35 && heel.y < sT.y
-      ? Math.max(sT.y - .22, Math.min(sT.y - .08, heel.y + .15)) : sT.y - .22;
+      ? Math.max(sT.y - .22, Math.min(sT.y - .08, heel.y + .15)) : sT.y - (this.armClearance ? .18 : .22);
     const capT = (t: number) => (dir.y > .15 && heel.y + dir.y * t > capY ? Math.max(L * .5, (capY - heel.y) / dir.y) : t);
     let tT = capT(topMax);
     const pull = (t: number, sh: T.Vector3, k: number) => {
@@ -1294,8 +1304,18 @@ export class PlayerFigure {
     // little in toward it — near enough the shaft for the bottom hand to stay on it as he handles the puck from side to
     // side (with the arms this short it let go of it most of the time); not with the puck in by his skates, where the
     // stick stands up and the top hand needs that shoulder where it is
-    const carryK = opts.reach && !cheer ? smooth(clamp01(opts.reachWeight ?? 0)) * (shot === undefined ? 1 : 0) : 0;
-    const carryLean = opts.reach ? carryK * smooth(clamp01((opts.reach.z - .5) / .25)) : 0;
+    // The carry stance fades into the windup and returns during recovery. Switching
+    // it off as soon as a shot exists snaps the shoulders before the stick even loads.
+    const carryBlend = shot === undefined ? 1 : shot < 0 ? 1 - smooth((shot + 1) / .65) : smooth((shot - 1.1) / .8);
+    const carryK = this.armClearance && opts.reach && !cheer ? smooth(clamp01(opts.reachWeight ?? 0)) : 0;
+    const carryTarget = opts.reach ? carryK * smooth(clamp01((opts.reach.z - .5) / .25)) : 0;
+    // Pickup/loss and a puck pulled back toward the skates can all change this
+    // target in one tick. Ease the shoulders, not the physical puck position.
+    // Special poses own the whole body; never carry stale momentum into a fall.
+    if (!this.armClearance) this.carryMotion.reset();
+    const carryLean = this.armClearance
+      ? this.carryMotion.scalar('lean', carryTarget, this.carryMotion.begin(opts.now), 4) * carryBlend
+      : 0;
     // Deeper knee bend on a hard stride, a little bob with every push.
     const crouch = lerp(.1 + .07 * amp + .012 * amp * Math.cos(phase * 2), .02, cheer) * (1 - walk) + walk * walkCrouch(phase) + Math.abs(bank) * .08 + Math.abs(deke) * .06 + chk * .1 + poke * .07
       + toe * .08 + btw * .16 + spin * .12 + hip * .14 - pin * .04 + lift * .05 - stag * .03 + rch * .14 + down * .22 * (1 - lay) - lay * .06 + kneel * .42

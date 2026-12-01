@@ -36,6 +36,8 @@ function play(ai: RinkAI, ahead: number, onFrame?: (tau: number) => void) {
     tau = Math.min(tau + (1 / 60) * 2 * pace, ai.ended ? ai.lastTau : Infinity);
     ai.ensure(tau);
     if (ahead) ai.ensure(tau + ahead);
+    // Match.tsx also clamps after ensure discovers the end during this tick.
+    if (ai.ended) tau = Math.min(tau, ai.lastTau);
     onFrame?.(tau);
     if (i % 30 === 0) taus.push(tau);
     if (ai.ended && tau >= ai.lastTau) break;

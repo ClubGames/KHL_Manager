@@ -2,7 +2,8 @@ import { archetypeOf, starOf, type Archetype } from './playStyle';
 import type { GameEvent, Lineup, Player, ShotZone, Strength, Team } from '../types';
 import type { FoulMove, Key, LiveFrame, ReplayClip, Track } from './rinkPlayback';
 import { FIGHT_DUR, FOUL_MOVE_DUR, foulMove } from './rinkPlayback';
-import { steer } from './skating';
+import { coast, steer } from './skating';
+import { FOREHAND_OFFSET, carryOffset, bladePoint, handledOffset } from './stickHandling';
 import type { RinkPlay, PlayKind } from './rinkAI';
 import { BOARDS_H, FACEOFF_SPOTS, RINK, glassTop, inBenchFront, inTrapezoid } from './rinkGeometry';
 import { goalieSavePct } from './ratings';
@@ -193,7 +194,7 @@ const CAGES = [
   { x0: OPP_GOAL, x1: OPP_GOAL + NET_DEPTH, y0: MID - NET_HALF, y1: MID + NET_HALF },
 ];
 const STEP = 1 / 60;
-const REACH = 0.72; // body to the middle of the blade
+const REACH = 0.72; // neutral pickup / action reach; normal possession uses carryOffset
 const FRAMES_KEPT = 20; // seconds of frames kept (goal clips look 7 s back; the 3D broadcast replays up to ~13 s back)
 const ZONE_MULT: Record<ShotZone, number> = { crease: 2.04, slot: 1.46, circles: 0.9, point: 0.33, perimeter: 0.26 };
 const WINDUP: Record<ReleaseKind, number> = { wrist: .32, snap: .2, slap: .55, backhand: .3, tip: .1, pass: .24, saucer: .26 };
@@ -2513,7 +2514,10 @@ export class PlayRink {
     const q = path[path.length - 1];
     return { t: Math.max(2.4, this.reachTime(a, q)), at: inside(q, 0.6) };
   }
-  private blade(a: Sk): V2 { return { x: a.x + Math.cos(a.fa) * REACH, y: a.y + Math.sin(a.fa) * REACH }; }
+  private blade(a: Sk): V2 {
+    if (this.puck.carrier === a) return { x: this.puck.x, y: this.puck.y };
+    return bladePoint(a.x, a.y, a.fa, REACH, 0);
+  }
   private blade2(a: Sk, spot: V2): V2 {
     const dx = spot.x - a.x, dy = spot.y - a.y, d = Math.hypot(dx, dy);
     if (d < 0.6) return { x: spot.x - Math.cos(a.fa) * 0.6, y: spot.y - Math.sin(a.fa) * 0.6 };
@@ -3224,7 +3228,8 @@ export class PlayRink {
     const acc = a.acc * ef * (a.sprint ? 1.12 : 1);
     const idle = a.manual && Math.hypot(a.wx, a.wy) < 0.05;
     let dvx: number, dvy: number;
-    if (idle) { dvx = -a.vx * Math.min(1, 0.9 * dt); dvy = -a.vy * Math.min(1, 0.9 * dt); }
+    if (idle && !a.goalie) { const gliding = coast(a.vx, a.vy, dt); dvx = gliding.dvx; dvy = gliding.dvy; }
+    else if (idle) { dvx = -a.vx * Math.min(1, 0.9 * dt); dvy = -a.vy * Math.min(1, 0.9 * dt); }
     else {
       // skates, not wheels: an explosive start, arcs at speed (no right angles), a hard stop to go back (skating.ts)
       const st = steer(a.vx, a.vy, wx, wy, dt, { acc, plain: a.goalie, grip: a.manual ? 1.9 : 1.8, scrub: 0.9 });
@@ -3539,7 +3544,7 @@ export class PlayRink {
   private passTo(a: Sk, m: Sk, saucer: boolean, power = 0.5) {
     const p = this.puck;
     if (p.carrier !== a) return;
-    const d = dist(a, m), k = this.diffOf(a);
+    const d = dist(p, m), k = this.diffOf(a);
     const speed = clamp(9 + d * 0.5, 10, 23) * (0.92 + a.pass / 900) * (0.75 + 0.5 * clamp(power, 0, 1));
     // lead the receiver (NHL style): where he will be when the puck gets there — the puck slows on the ice on its
     // way (a pass used to be aimed by its speed off the stick, so it came in behind a man skating on and he had to
@@ -3550,11 +3555,11 @@ export class PlayRink {
     for (let i = 0; i < 3; i++) {
       const tl = Math.min(t, LEAD_MAX); tx = m.x + m.vx * tl + (mv > 1e-6 ? (m.vx / mv) * ahead : 0); ty = m.y + m.vy * tl + (mv > 1e-6 ? (m.vy / mv) * ahead : 0);
       const c = inside({ x: tx, y: ty }, 1.2); tx = c.x; ty = c.y;
-      t = flight(Math.hypot(tx - a.x, ty - a.y));
+      t = flight(Math.hypot(tx - p.x, ty - p.y));
     }
     const err = this.gauss() * (0.075 - a.pass / 1800) / Math.sqrt(k);
-    const ang = Math.atan2(ty - a.y, tx - a.x) + err, dd = Math.hypot(tx - a.x, ty - a.y);
-    tx = a.x + Math.cos(ang) * dd; ty = a.y + Math.sin(ang) * dd;
+    const ang = Math.atan2(ty - p.y, tx - p.x) + err, dd = Math.hypot(tx - p.x, ty - p.y);
+    tx = p.x + Math.cos(ang) * dd; ty = p.y + Math.sin(ang) * dd;
     p.carrier = null; p.dead = false; p.leg++; p.shot = null; p.saucer = saucer;
     p.vx = Math.cos(ang) * speed; p.vy = Math.sin(ang) * speed; p.h = 0.02; p.vh = saucer ? 3.2 : 0;
     p.passTo = m; p.passBy = a; p.last = a; p.noTouch = a; p.noTouchUntil = this.tau + 0.3; this.released(a);
@@ -4183,8 +4188,9 @@ export class PlayRink {
       const c = p.carrier;
       // on the blade, a stick length ahead; stickhandled forehand to backhand while he skates; a deke pulls it wide
       const sp = Math.hypot(c.vx, c.vy);
-      let off = Math.sin(this.tau * 7.2 + c.id.length) * 0.2 * clamp(sp / 3, 0.25, 1) * (c.act?.k === 'windup' ? 0 : 1);
-      let reach = REACH;
+      const carry = carryOffset(c.hand, this.tau, sp, c.id.length);
+      let off = c.act?.k === 'windup' ? c.hand * FOREHAND_OFFSET : carry.lateral;
+      let reach = carry.forward;
       let fa = c.fa;
       if (c.act?.k === 'deke') {
         const u = clamp((this.tau - c.act.t0) / DEKE_DUR[c.act.kind], 0, 1), bell = Math.sin(Math.PI * u), sd = c.act.s;
@@ -4198,7 +4204,7 @@ export class PlayRink {
       }
       // the manager's stickhandling: the blade carries the puck where his skill stick holds it
       const zc = this.seatOf(c);
-      if (c.manual && zc?.handle && (!c.act || (zc.handleFast && c.act.k === 'windup' && c.act.what === 'pass'))) { off = zc.handle.lat * (zc.handleFast ? 0.62 : 0.55); reach = REACH + zc.handle.fwd * 0.22; }
+      if (c.manual && zc?.handle && (!c.act || (zc.handleFast && c.act.k === 'windup' && c.act.what === 'pass'))) { off = handledOffset(c.hand, zc.handle.lat, zc.handleFast); reach = carry.forward + zc.handle.fwd * 0.22; }
       if (c.act?.k === 'windup' && !(zc?.handleFast && zc.handle && c.act.what === 'pass')) reach = c.act.what === 'shot' ? 0.5 : 0.6;
       // pulled in from full stretch
       if (c.act?.k === 'reach') { reach = REACH + 0.55 * (1 - smooth01((this.tau - c.act.t0) / REACH_DUR / 0.6 - 0.66)); off = 0; }
@@ -4208,7 +4214,7 @@ export class PlayRink {
         const o = this.skaters((1 - c.side) as Side, false).reduce<Sk | null>((b, x) => (!b || dist(x, c) < dist(b, c) ? x : b), null);
         if (o && dist(o, c) < 4) { const side = (o.x - c.x) * -Math.sin(fa) + (o.y - c.y) * Math.cos(fa) > 0 ? 1 : -1; off = -side * 0.62; reach = 0.42; }
       }
-      const b = { x: c.x + Math.cos(fa) * reach - Math.sin(fa) * off, y: c.y + Math.sin(fa) * reach + Math.cos(fa) * off };
+      const b = bladePoint(c.x, c.y, fa, reach, off);
       for (const cg of CAGES) if (inBox(b, cg, 0.06)) {
         const pen = [b.x - (cg.x0 - 0.06), cg.x1 + 0.06 - b.x, b.y - (cg.y0 - 0.06), cg.y1 + 0.06 - b.y], k = pen.indexOf(Math.min(...pen));
         if (k === 0) b.x = cg.x0 - 0.06; else if (k === 1) b.x = cg.x1 + 0.06; else if (k === 2) b.y = cg.y0 - 0.06; else b.y = cg.y1 + 0.06;
