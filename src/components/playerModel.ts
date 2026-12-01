@@ -14,6 +14,7 @@ import { NO_GAIT, type Gait, type SkateStyle } from './skateGait';
 import { BLADE, bakeColors, bladeGeometry, shaftGeometry, stickLook } from './stickModel';
 import { armBend, segmentGap } from './limbClearance';
 import { ArmMotion } from './armMotion';
+import { GRIP_LIMITS as GRIP, STICK_GRIPS, sampleStickGrip, type StickGripProfile } from './stickGrip';
 
 /**
  * Rigged 3D hockey players for the goal replay. One skinned template is loaded once and cloned per
@@ -154,9 +155,6 @@ const Y = new T.Vector3(0, 1, 0), X = new T.Vector3(1, 0, 0), Z = new T.Vector3(
 const _t1 = new T.Quaternion(), _t2 = new T.Quaternion(), _q2 = new T.Quaternion();
 const LIFT = .06; // skate blade height: the rig stands on its blades
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
-/** How far apart a skater's hands are on the shaft (m): no closer, no further, the natural gap (the rig's arms are short:
- *  a hand further down could not get to the shaft with the blade out in front). */
-const GRIP = { near: .16, far: .5, gap: .3 } as const;
 /** The steepest a skater's stick is held in both hands with the blade on the ice (the sine of its rise: ~51°) — and how
  *  much steeper with the blade right by his skates, the bottom hand off it otherwise (up to ~73°, the knob kept low). */
 const STICK_FIT_RISE = .78, STICK_CLOSE_RISE = .2;
@@ -289,7 +287,8 @@ export class PlayerFigure {
   private fitClose = 0;
   private fitKnob = .08;
   /** the bottom hand's natural place below the top one (fitStick): wider in a shot's load, the glove slid down the shaft */
-  private fitGap: number = GRIP.gap;
+  private fitGap = STICK_GRIPS.carry.gap;
+  private gripProfile: StickGripProfile = STICK_GRIPS.carry;
   /** which way the knob went round his middle last time (fitStick: 1 / −1, 0 none) */
   private knobSide = 0;
   /** which way along the shaft each glove's grip runs (wrap), kept from frame to frame */
@@ -432,7 +431,7 @@ export class PlayerFigure {
   /** Discard filtered presentation motion when scrubbing to an unrelated pose. */
   resetMotion() { this.armMotion.reset(); this.carryMotion.reset(); }
 
-  private reset() { this.restLocal.forEach((q, bone) => bone.quaternion.copy(q)); this.flex = 0; this.rig.rotation.set(0, 0, 0); }
+  private reset() { this.restLocal.forEach((q, bone) => bone.quaternion.copy(q)); this.flex = 0; this.fitGap = STICK_GRIPS.carry.gap; this.gripProfile = STICK_GRIPS.carry; this.rig.rotation.set(0, 0, 0); }
   /** The stick in his hands (or not: thrown away after the Cup, the Cup in his hands). */
   private props(on: boolean) { if (this.kit.official) return; this.shaft.visible = this.blade.visible = on; if (this.paddle) this.paddle.visible = on; }
 
@@ -675,7 +674,9 @@ export class PlayerFigure {
         // bottom hand's pull only brings the shaft in; the stick stood up by his skates, the top hand's pull last swung the
         // shaft out of the bottom one's and the bounds then left the top glove off the knob)
         const byTop = () => { tT = capT(Math.max(L * .5, Math.min(topMax, pull(tT, sT, .94)))); };
-        const byLow = () => { tT = capT(Math.max(L * .5, Math.min(topMax, pull(tT - GRIP.gap, sL, .92) + GRIP.gap))); };
+        // Neutral search seed; place() below applies the active profile gap.
+        // Pulling about the full loaded gap here destabilises the release fit.
+        const byLow = () => { tT = capT(Math.max(L * .5, Math.min(topMax, pull(tT - STICK_GRIPS.carry.gap, sL, .92) + STICK_GRIPS.carry.gap))); };
         if (pass < 2) { byLow(); byTop(); } else { byTop(); byLow(); }
       }
       // never stood up straight with the blade on the ice (a wrist shot's drag in by the back skate pulled the knob up
@@ -750,7 +751,7 @@ export class PlayerFigure {
       if (best.lowFree <= 0) return best;
       const retry = () => {
         for (const k of [.9, .84, .78]) {
-          tT = best.top; pull(best.top - GRIP.gap, sL, k); settle(3);
+          tT = best.top; pull(best.top - STICK_GRIPS.carry.gap, sL, k); settle(3);
           const again = place(), rtA = reach(sT);
           const clear = caps.every((c, ci) => near(ci < 2 ? 0 : .12, topMax + .04, c).d > c[2] + .02);
           if (again.lowFree < best.lowFree && rtA.perp < R && clear) { best = again; bestDir = dir.clone(); if (best.lowFree <= 0) break; }
@@ -1067,7 +1068,7 @@ export class PlayerFigure {
       low = g.low.clone().lerp(rest, free);
     }
     this.holdOn(topSd, g.top, topPole, g.dir, 1);
-    this.holdOn(lowSd, low, lowPole, g.dir, 1 - free, 1 - .4 * loose);
+    this.holdOn(lowSd, low, lowPole, g.dir, 1 - free, (1 - .4 * loose) * this.gripProfile.lowerWrap);
     if (this.armClearance && free < .1) {
       const palm = () => this.root.worldToLocal(this.gloveGrp[lowSd]!.children[0].getWorldPosition(new T.Vector3()));
       let best = low.clone(), error = palm().distanceTo(low);
@@ -1078,12 +1079,12 @@ export class PlayerFigure {
         const gap = low.distanceTo(g.top), travel = Math.min(by, gap - GRIP.near);
         if (travel <= 0) break;
         const at = low.clone().addScaledVector(g.dir, travel);
-        this.holdOn(lowSd, at, lowPole, g.dir, 1, 1 - .4 * loose);
+        this.holdOn(lowSd, at, lowPole, g.dir, 1, (1 - .4 * loose) * this.gripProfile.lowerWrap);
         const miss = palm().distanceTo(at);
         if (miss < error) { error = miss; best = at; }
         if (error < .08) break;
       }
-      if (retry) this.holdOn(lowSd, best, lowPole, g.dir, 1, 1 - .4 * loose);
+      if (retry) this.holdOn(lowSd, best, lowPole, g.dir, 1, (1 - .4 * loose) * this.gripProfile.lowerWrap);
     }
   }
   /**
@@ -1667,7 +1668,18 @@ export class PlayerFigure {
     // the shaft loads as the blade digs in behind the puck (a slap shot most), springs back through the release
     const flexK = kind === 'slap' ? .1 : kind === 'snap' ? .075 : kind === 'wrist' ? .06 : kind === 'backhand' ? .04 : .02;
     this.flex = s < -.45 || s > .25 ? 0 : flexK * Math.sin(Math.PI * clamp01((s + .45) / .7));
-    if (!noStick) { this.fitClock = opts.now; this.fitEase = shot !== undefined ? .02 : mv ? .03 : .09; this.fitClose = mv ? 0 : shot !== undefined ? 1 : carryK; this.fitKnob = shot !== undefined ? .14 : .08; this.fitGap = GRIP.gap + faceoff * .14 + (kind === 'slap' ? .15 : kind === 'wrist' || kind === 'snap' ? .1 : kind === 'backhand' ? .06 : 0) * Math.max(load, follow * .5); this.grip(heel, top, vec(1, -.6, -.6), vec(-1, -.8, -.3)); }
+    const freeW = Math.max(gOne, gBack * .6) * (1 - Math.max(load, follow)) * (1 - reachW) * (1 - lay) * (1 - chk) * (1 - poke);
+    if (!noStick) {
+      // Profiles author technique; IK still decides what is reachable, and the
+      // priority-based requests below may release a hand for contact or a gesture.
+      this.gripProfile = this.armClearance ? sampleStickGrip({ kind, load, follow, faceoff,
+        handling: Math.max(Math.abs(hdl), toe, btw), poke: Math.max(poke, rch), oneHanded: freeW }) : STICK_GRIPS.carry;
+      this.fitClock = opts.now; this.fitEase = shot !== undefined ? .02 : mv ? .03 : .09;
+      this.fitClose = mv ? 0 : shot !== undefined ? 1 : carryK; this.fitKnob = shot !== undefined ? .14 : .08;
+      this.fitGap = this.gripProfile.gap;
+      top = top.clone().add(new T.Vector3(...this.gripProfile.topOffset));
+      this.grip(heel, top, new T.Vector3(...this.gripProfile.topPole), new T.Vector3(...this.gripProfile.lowPole));
+    }
     else {
       // no stick: the gloves at his sides, fists up when he cheers; a Cup at the chest (.5) and high overhead (1)
       const c = smooth(cheer), hold = smooth(clamp01(trophy * 2)), high = smooth(clamp01((trophy - .5) * 2));
@@ -1712,7 +1724,6 @@ export class PlayerFigure {
     if (!noStick) {
       // one hand off the stick: at top speed the bottom hand lets go and swings with the strides for balance; skating
       // backwards it is held out to the side (the stick out front in the top hand)
-      const freeW = Math.max(gOne, gBack * .6) * (1 - Math.max(load, follow)) * (1 - reachW) * (1 - lay) * (1 - chk) * (1 - poke);
       if (freeW > .01) {
         const sw = Math.sin(phase) * (.8 + .3 * (sty?.swing ?? 0));
         const tgt = gBack > gOne ? vec(-.4, .9 - crouch, .3) : vec(-.3, .98 - crouch + .05 * Math.abs(sw), .12 + .34 * sw);
@@ -1891,10 +1902,11 @@ export class PlayerFigure {
       const shoulderAxis = base.clone().addScaledVector(direction, shoulderT);
       const radial = Math.sqrt(Math.max(0, (this.armLen * .96) ** 2 - centre.distanceToSquared(shoulderAxis)));
       const minT = Math.max(0, t - GRIP.far, shoulderT - radial), maxT = Math.min(t - GRIP.near, shoulderT + radial);
-      // Keep the deliberate draw grip wide. Projecting the previous palm alone
-      // gradually bunches both gloves together despite the authored hand gap.
+      // Preserve the profile spacing when requested, especially at the draw
+      // and in the shot load. Reach bounds still win; never force a wider grip
+      // through the ribs or hold it rigidly through a fast release.
       const gripT = minT <= maxT
-        ? T.MathUtils.clamp(lerp(palmNow.clone().sub(base).dot(direction), t - this.fitGap, planted), minT, maxT)
+        ? T.MathUtils.clamp(lerp(palmNow.clone().sub(base).dot(direction), t - this.fitGap, Math.max(planted, this.gripProfile.guidance)), minT, maxT)
         : T.MathUtils.clamp(shoulderT, Math.max(0, t - GRIP.far), Math.max(0, t - GRIP.near));
       const contact = base.clone().addScaledVector(direction, gripT);
       const command = wrist.clone().add(contact.sub(palmNow).multiplyScalar(holding));
