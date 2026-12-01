@@ -23,7 +23,7 @@ type ArenaEntry = { arena: Arena; inUse: boolean };
 type FigureEntry = { figure: PlayerFigure; inUse: boolean };
 type Shared = {
   renderer: T.WebGLRenderer; envMap: T.Texture; users: number; idle: ReturnType<typeof setTimeout> | null;
-  match: string; arenas: Map<string, ArenaEntry>; figures: Map<string, FigureEntry>; crests: Map<string, T.MeshBasicMaterial>; crestTextures: T.Texture[];
+  match: string; arenas: Map<string, ArenaEntry>; figures: Map<string, FigureEntry>; crests: Map<string, T.MeshStandardMaterial>; crestTextures: T.Texture[];
   /** redraw requests of the mounted scenes (a logo texture finished loading) */
   redraw: Set<() => void>;
   /** puck, its shadow, the trail and the ice mirror: same for every replay (their shaders stay compiled) */
@@ -151,11 +151,11 @@ export function takeArena(home: Team, away: Team, detail: 'normal' | 'hi', aniso
 }
 
 /** Club crest material for jerseys and helmets (the logo texture loads once per match). */
-function crestFor(team: Team): T.MeshBasicMaterial {
+function crestFor(team: Team): T.MeshStandardMaterial {
   const s = shared!;
   let m = s.crests.get(team.id);
   if (m) return m;
-  const material = new T.MeshBasicMaterial({ transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, alphaTest: .05 });
+  const material = new T.MeshStandardMaterial({ roughness: .72, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, alphaTest: .05 });
   material.visible = false; m = material; s.crests.set(team.id, material);
   const sources = getClubLogoSources(team), loader = new T.TextureLoader(), owner = s;
   const next = (i: number) => {

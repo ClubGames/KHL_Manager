@@ -1,3 +1,4 @@
+import { attachJerseyPrint, bakeJerseyCoordinates } from './jerseyPrint';
 import * as T from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
@@ -112,6 +113,7 @@ function prepare(scene: T.Object3D): Template {
       rest.set(o.name, { pos, quat });
     }
   });
+  scene.traverse(o => { if ((o as T.SkinnedMesh).isSkinnedMesh && /Body_1/.test(o.name)) bakeJerseyCoordinates(o as T.SkinnedMesh); });
   return { scene, rest };
 }
 
@@ -408,21 +410,29 @@ export class PlayerFigure {
         part(holder('UpperLeg' + side), new T.BoxGeometry(.2, .26, .1), pads, s * .01, -.2, .12);
       }
     }
-    if (kit.goalie) { part(holder('Chest'), new T.SphereGeometry(.15, 12, 8), jersey, 0, 0, .02).scale.set(1.5, 1.0, .95); }
-    // Back number (+ name) and chest crest, painted on canvas.
-    const chest = holder('Chest');
-    const canvas = document.createElement('canvas'); canvas.width = 128; canvas.height = 128;
+    if (kit.goalie) {
+      const padding = part(holder('Chest'), new T.SphereGeometry(.15, 12, 8), jersey, 0, 0, .02);
+      padding.scale.set(1.5, 1.0, .95);
+      this.root.updateWorldMatrix(true, true);
+      bakeJerseyCoordinates(padding, this.root.matrixWorld.clone().invert().premultiply(new T.Matrix4().makeTranslation(0, -LIFT, 0)));
+      const coords = padding.geometry.getAttribute('jerseyRest'), colors = new Float32Array(coords.count * 3);
+      for (let i = 0; i < coords.count; i++) { colors[i * 3] = Math.abs(coords.getX(i)); colors[i * 3 + 1] = coords.getY(i) / 2; }
+      padding.geometry.setAttribute('color', new T.BufferAttribute(colors, 3));
+    }
+    // Number/name and crest are albedo on the actual cloth triangles, not bone-mounted planes.
+    let backPrint: T.Texture | null = null;
+    const canvas = document.createElement('canvas'); canvas.width = 256; canvas.height = 256;
     const ctx = canvas.getContext('2d');
     if (ctx && !kit.official) {
+      ctx.scale(2, 2);
       ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
       if (kit.name) { ctx.font = 'bold 19px Oswald, sans-serif'; ctx.fillStyle = kit.numberFill; ctx.strokeStyle = kit.numberStroke; ctx.lineWidth = 4; ctx.strokeText(kit.name.toUpperCase(), 64, 18, 120); ctx.fillText(kit.name.toUpperCase(), 64, 18, 120); }
       ctx.font = 'bold 82px Oswald, sans-serif'; ctx.lineWidth = 9; ctx.fillStyle = kit.numberFill; ctx.strokeStyle = kit.numberStroke;
       ctx.strokeText(kit.number, 64, 78); ctx.fillText(kit.number, 64, 78);
       const tex = new T.CanvasTexture(canvas); tex.colorSpace = T.SRGBColorSpace; tex.anisotropy = 4; this.owned.textures.push(tex);
-      const back = part(chest, new T.PlaneGeometry(kit.goalie ? .38 : .34, kit.goalie ? .38 : .34), own(new T.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 })), 0, kit.goalie ? -.02 : -.05, kit.goalie ? -.2 : -.152);
-      back.rotation.y = Math.PI; back.castShadow = false;
+      backPrint = tex;
     }
-    if (kit.crest) { const crest = part(chest, new T.PlaneGeometry(.19, .19), kit.crest, 0, kit.goalie ? -.02 : -.08, kit.goalie ? .26 : .19); crest.castShadow = false; crest.rotation.x = -.12; }
+    if (!kit.official) attachJerseyPrint(jersey, backPrint, kit.crest);
     // Stick (character space, not bone-attached: the hands are solved onto it).
     this.stickLength = kit.goalie ? 1.32 : 1.48;
     if (kit.goalie || kit.official) {
