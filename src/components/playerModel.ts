@@ -1345,7 +1345,10 @@ export class PlayerFigure {
     this.rig.position.set(.035 * Math.sin(phase) * lerp(amp, .7, walk) * (1 - cheer) * (1 - gStop) + bank * .1 + (opts.deke ?? 0) * .12 + wob * .08 + hip * .12 * m + gShuf * .05
       + shift * .085 * m + jx * jw * .1 + fid * .045 * sway, LIFT - crouch, -gStop * .06 + jz * jw * .08);
     // a body check turns the lead shoulder (the one away from the stick) into the man; a poke reaches with the top hand
-    const twist = ((back ? .45 : -.55) * load + (back ? -.4 : .4) * follow) * size + deke * .5 + chk * .5 - poke * .3 + (carryLean * CARRY_TWIST + faceoff * .4) * (1 - walk)
+    // A wrist drag needs the lower shoulder forward over the puck. Sharing the
+    // slap-shot's closed-shoulder turn retracted it: IK bunched the gloves even
+    // though the grip profile requested a wider load. Hips still load separately.
+    const twist = ((back ? .45 : kind === 'wrist' ? .4 : -.55) * load + (back ? -.4 : .4) * follow) * size + deke * .5 + chk * .5 - poke * .3 + (carryLean * CARRY_TWIST + faceoff * .4) * (1 - walk)
       + toe * .3 + (mv === 'between' ? Math.sin(2 * Math.PI * mu) * .35 : 0) + hip * .9 + pin * .35 + wob * .3 - rch * .45
       - ot * .4 + hdl * .22 * m - prot * .55 * (1 - pDir) - pDir * tSgn * .75 * tLat + brd * .25 + cBow * .5 - tight * tSgn * .2 * tNear
       // the free arm's shoulder driven into the man (head, elbow, punches), the stick swung across (slash, trip)
@@ -1638,6 +1641,10 @@ export class PlayerFigure {
         // came in under the bottom shoulder, out of that hand's reach)
         wind = mixV(vec(-.82, .3 + (kind === 'snap' ? .2 : 0), -.15), vec(Math.min(carry.x - .12, -.72), .04, Math.max(.25, carry.z - .5)), smooth(reachW));
         windTop = mixV(carryTop, vec(.12, 1.12, .02), 1 - .5 * smooth(reachW));
+        // Wrist load with possession is a compact drag beside/in front of the
+        // rear skate, not the long backswing used without the puck. Keep the
+        // upper-hand target; bring the heel into both arms' working range.
+        if (kind === 'wrist') wind = mixV(wind, vec(Math.min(carry.x - .08, -.64), .04, Math.max(.55, carry.z - .3)), smooth(reachW));
       }
       heel = mixV(carry, wind, load); top = mixV(carryTop, windTop, load);
     }
@@ -1756,7 +1763,12 @@ export class PlayerFigure {
       }
     }
     this.resolveArms(opts.now);
-    if (this.armClearance) this.presentArms(opts.now, (faceoff > .01 || (opts.reachWeight ?? 0) >= .99) && shot === undefined && !opts.move && !opts.stance, faceoff); else this.armMotion.reset();
+    // A wrist windup with possession still cups the physical puck: use the same
+    // presentation air buffer as tracking it in carry, not the larger free-action
+    // buffer that can lever a cold cross-body pose upright. Hard guards are unchanged.
+    const tracking = (faceoff > .01 || (opts.reachWeight ?? 0) >= .99)
+      && (shot === undefined || (kind === 'wrist' && shot < 0)) && !opts.move && !opts.stance;
+    if (this.armClearance) this.presentArms(opts.now, tracking, faceoff); else this.armMotion.reset();
     if (fp && fgt > 0) this.fightArms(fp, fgt, crouch, now);
     this.fists();
   }

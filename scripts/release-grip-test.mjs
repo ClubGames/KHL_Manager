@@ -13,8 +13,9 @@ try {
   for (const hand of ['L', 'R']) for (const fps of [30, 60, 120]) for (const kind of ['pass', 'saucer', 'wrist', 'snap', 'slap', 'backhand', 'tip']) {
     cases.push({ hand, fps, kind, fromDraw: false });
     if (fps === 60 && (kind === 'pass' || kind === 'wrist')) cases.push({ hand, fps, kind, fromDraw: true });
+    if (fps === 60 && kind === 'wrist') cases.push({ hand, fps, kind, fromDraw: false, losePuck: true });
   }
-  for (const { hand, fps, kind, fromDraw } of cases) {
+  for (const { hand, fps, kind, fromDraw, losePuck } of cases) {
     const f = fixture.make(hand), parent = new Group();
     parent.position.set(2, 0, -3); parent.rotation.y = .65; parent.scale.setScalar(1.1); parent.add(f.root);
     const topSd = hand === 'R' ? 'L' : 'R';
@@ -41,10 +42,11 @@ try {
       const reach = new Vector3(hand === 'R' ? -.4 : .4, 0, 1);
       parent.updateMatrixWorld(true);
       const ready = fromDraw && time < .5;
-      f.skate(time * 6, ready ? 0 : .4, shot, 0, { now: time, kind, faceoff: ready ? 1 : 0, reach: ready ? null : reach, reachWeight: ready ? 0 : 1 });
+      const tracking = !ready && !(losePuck && time >= 1.3);
+      f.skate(time * 6, ready ? 0 : .4, shot, 0, { now: time, kind, faceoff: ready ? 1 : 0, reach: tracking ? reach : null, reachWeight: tracking ? 1 : 0 });
       f.root.updateMatrixWorld(true);
       const [a, b] = ends(), top = palm(topSd), low = palm(hand), direction = b.clone().sub(a).normalize();
-      const label = `${hand} ${fps} FPS ${kind} ${fromDraw ? 'from draw' : 'from carry'} ${time.toFixed(3)} s`;
+      const label = `${hand} ${fps} FPS ${kind} ${fromDraw ? 'from draw' : losePuck ? 'puck leaves at release' : 'from carry'} ${time.toFixed(3)} s`;
       assert.ok([...a.toArray(), ...b.toArray()].every(Number.isFinite), label);
       record('topGrip', segmentGap(top, top, a, b).distance, label);
       record('ice', -Math.min(a.y, b.y), label);

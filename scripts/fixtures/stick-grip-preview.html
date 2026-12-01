@@ -63,7 +63,7 @@ function render() {
   for (const c of cards) {
     pose(c,time);
     const w=c.article.clientWidth,h=c.article.clientHeight;c.renderer.setSize(w,h,false);c.camera.aspect=w/h;
-    const eye=view.value==='side'?[3.3,1.45,.65]:view.value==='top'?[.001,3.9,.6]:[.7,1.5,3.4];
+    const eye=view.value==='side'?[3.7,1.45,.65]:view.value==='top'?[.001,4.6,.6]:[.8,1.6,4.1];
     c.camera.position.set(...eye);c.camera.up.set(0,1,0);c.camera.lookAt(0,.85,.25);c.camera.updateProjectionMatrix();
     c.axes.forEach(a=>a.visible=document.querySelector('#axes').checked);
     const f=c.figure, p=sd=>f.root.worldToLocal(f.gloveGrp[sd].children[0].getWorldPosition(new T.Vector3()));
