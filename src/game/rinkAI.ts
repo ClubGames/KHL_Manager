@@ -1,3 +1,5 @@
+import { archetypeOf } from './playStyle';
+import { supportRoleCost } from './hockeyIQ';
 import { EJECT_END } from './penalties';
 import { steer } from './skating';
 import { carryOffset, bladePoint } from './stickHandling';
@@ -1213,6 +1215,12 @@ export class RinkAI {
         put(a, { x: OPP_BLUE + 2.5 + pinch, y }, 0.65, 0.9);
       }
       const fw = free.filter(x => !this.isD(x)).sort((a, b) => dist(loc(s, a), P) - dist(loc(s, b), P));
+      const netIndex = carrierIsD ? 0 : 1;
+      if (fw.length > netIndex) {
+        const cost = (a: Agent) => dist(loc(s, a), { x: 53, y: MID }) + supportRoleCost(archetypeOf(this.players[a.id]), 53, MID);
+        const front = fw.reduce((a, b) => cost(a) < cost(b) ? a : b);
+        fw.splice(fw.indexOf(front), 1); fw.splice(netIndex, 0, front);
+      }
       fw.forEach((a, i) => {
         let t: V2;
         if (carrierIsD) t = i === 0 ? { x: 51.3, y: MID + (low ? -1.3 : 1.3) } : i === 1 ? { x: 48.9, y: sideY(5) } : { x: 45.9, y: W - sideY(8) };

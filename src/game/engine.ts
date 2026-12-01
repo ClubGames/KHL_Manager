@@ -1,3 +1,5 @@
+import { archetypeOf } from './playStyle';
+import { roleDecisions } from './hockeyIQ';
 import { soNext, soShooter, soTally, type SoAttempt } from './shootout';
 import type { CoachingEffects } from './coaching';
 import type { AttackStyle, ForecheckStyle, GameEvent, GameResult, Lineup, Player, PlayerGameLine, PullGoaliePolicy, ScoringPlay, ShotPoint, ShotZone, Strength, TeamGameStats, TeamTactics } from '../types';
@@ -45,7 +47,7 @@ interface SimSnap {
 
 /** A play of a period played on the rink (see GameSim.recordPlayed). Coordinates as in the shot map (0…100). */
 export type PlayedRecord =
-  | { type: 'shot'; side: TI; shooter: string; goalie: string | null; outcome: 'goal' | 'save' | 'miss' | 'block'; post?: boolean; blocker?: string; assists: string[]; strength: Strength; shotType: NonNullable<GameEvent['shotType']>; x: number; y: number; xg: number; zone: ShotZone; ice: [(string | null)[], (string | null)[]] }
+  | { type: 'shot'; systems?: GameEvent['systems']; side: TI; shooter: string; goalie: string | null; outcome: 'goal' | 'save' | 'miss' | 'block'; post?: boolean; blocker?: string; assists: string[]; strength: Strength; shotType: NonNullable<GameEvent['shotType']>; x: number; y: number; xg: number; zone: ShotZone; ice: [(string | null)[], (string | null)[]] }
   | { type: 'penalty'; side: TI; player: string; min: number; reason: string; /** a coincidental major (a fight): served in full, the team not short-handed */ coin?: boolean;
       /** the KHL kind (default from `min`: 2 minor, 4 double minor, 5 major) and what comes with it */ kind?: PenKind; plus?: PenaltyCall['plus'] }
   | { type: 'penaltyShot'; side: TI; shooter: string; goalie: string | null; goal: boolean; fouler?: string; reason: string }
@@ -473,6 +475,9 @@ export class GameSim {
   private push(e: Partial<GameEvent> & { type: GameEvent['type']; text: string }, always = false) {
     if (this.quiet && !always) return;
     const ev: GameEvent = { sec: this.sec, period: this.period, time: this.clock(), team: null, ...e };
+    if (['goal', 'shot', 'miss'].includes(ev.type)) {
+      ev.systems = (ev.systems ?? this.tactics).map(t => ({ forecheck: t.forecheck, style: t.style })) as NonNullable<GameEvent['systems']>;
+    }
     for (const i of [0, 1] as TI[]) this.pens[i] = this.pens[i].filter((x) => x.end > this.sec);
     if (this.pens[0].length || this.pens[1].length) {
       ev.box = this.boxNow();
@@ -914,7 +919,7 @@ export class GameSim {
     const shooter = pickWeighted(skaters, (id) => {
       const p = this.P[id];
       const sh = p.skills.shooting ?? 60;
-      return p.position === 'D' ? Math.pow(sh / 60, 3) * 0.45 : Math.pow(sh / 55, 3.2);
+      return (p.position === 'D' ? Math.pow(sh / 60, 3) * 0.45 : Math.pow(sh / 55, 3.2)) * roleDecisions(archetypeOf(p)).shot;
     });
     if (!shooter) return 'none';
     const sp = this.P[shooter];
@@ -1229,7 +1234,7 @@ export class GameSim {
       this.scorers.push({ period: this.period, time, team: teamId, scorer: r.shooter, assists: r.assists, strength: r.strength });
       const label = r.strength === 'PP' ? ' — в большинстве' : r.strength === 'SH' ? ' — в меньшинстве' : r.strength === 'EN' ? ' — пустые ворота!' : '';
       this.push({
-        type: 'goal', team: teamId, player: r.shooter, players: r.assists, strength: r.strength, shotType: r.shotType, x: r.x, y: r.y, xg, zone,
+        type: 'goal', systems: r.systems, team: teamId, player: r.shooter, players: r.assists, strength: r.strength, shotType: r.shotType, x: r.x, y: r.y, xg, zone,
         score: [this.score[0], this.score[1]], goalie: r.goalie, pp: r.strength === 'PP', penUntil: this.penUntil(), ice,
         text: `ГОЛ! ${sp?.name ?? ''}${r.assists.length ? ` (${r.assists.map((a) => this.P[a]?.name).join(', ')})` : ''}${label}`,
       });
@@ -1239,7 +1244,11 @@ export class GameSim {
       const gl = this.line(r.goalie);
       gl.shotsAgainst++;
       gl.saves++;
-      this.push({ type: 'shot', team: teamId, player: r.shooter, shotType: r.shotType, strength: r.strength, x: r.x, y: r.y, xg, zone, goalie: r.goalie, ice, text: `Бросок ${sp?.name ?? ''} — сейв ${this.P[r.goalie]?.name ?? ''}` });
+      this.push({ type: 'shot', systems: r.systems, team: teamId, player: r.shooter, shotType: r.shotType, strength: r.strength, x: r.x, y: r.y, xg, zone, goalie: r.goalie, ice, text: `Бросок ${sp?.name ?? ''} — сейв ${this.P[r.goalie]?.name ?? ''}` });
+      return this.events[this.events.length - 1];
+    }
+    if (r.outcome === 'miss') {
+      this.push({ type: 'miss', systems: r.systems, team: teamId, player: r.shooter, shotType: r.shotType, strength: r.strength, x: r.x, y: r.y, xg, zone, ice, text: `${r.post ? 'Штанга!' : 'Мимо ворот:'} ${sp?.name ?? ''}` });
       return this.events[this.events.length - 1];
     }
     this.push({ type: 'info', team: teamId, player: r.shooter, text: r.outcome === 'block' ? `Бросок ${sp?.name ?? ''} заблокирован${r.blocker ? `: ${this.P[r.blocker]?.name ?? ''}` : ''}` : r.post ? `Штанга! Бросок ${sp?.name ?? ''}` : `Бросок ${sp?.name ?? ''} — мимо ворот` });

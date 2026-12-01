@@ -1,3 +1,4 @@
+import { COACH_PLANS, fatigueExecution, roleDecisions, supportRoleCost, type CoachPlanId } from './hockeyIQ';
 import { archetypeOf, starOf, type Archetype } from './playStyle';
 import type { GameEvent, Lineup, Player, ShotZone, Strength, Team } from '../types';
 import type { FoulMove, Key, LiveFrame, ReplayClip, Track } from './rinkPlayback';
@@ -160,7 +161,7 @@ export const TIMEOUT_SEC = 30;
 
 /** What happened on the ice, for the books (GameSim.recordPlayed) and the match screen. */
 export type PlayOut =
-  | { type: 'shot'; side: Side; shooter: string; goalie: string | null; outcome: 'goal' | 'save' | 'miss' | 'block'; post?: boolean; blocker?: string; assists: string[]; strength: Strength; shotType: ShotKind; x: number; y: number; xg: number; zone: ShotZone; ice: [(string | null)[], (string | null)[]] }
+  | { type: 'shot'; systems?: GameEvent['systems']; side: Side; shooter: string; goalie: string | null; outcome: 'goal' | 'save' | 'miss' | 'block'; post?: boolean; blocker?: string; assists: string[]; strength: Strength; shotType: ShotKind; x: number; y: number; xg: number; zone: ShotZone; ice: [(string | null)[], (string | null)[]] }
   | { type: 'penalty'; side: Side; player: string; /** the minutes his team plays short (a misconduct: its 10, a ДдКМ 20) */ min: number; reason: string; /** a coincidental major (a fight): the team is not short-handed */ coin?: boolean;
       /** the KHL kind and what comes with it (10 minutes, the automatic ДдКМ of a major) */ kind?: PenKind; plus?: PenaltyCall['plus'] }
   /** a penalty shot taken (the foul on a breakaway): its result */
@@ -374,7 +375,7 @@ interface Sk {
   /** the way his next stick sweep goes (±1: it swings back and forth) */
   sweepDir?: number;
 }
-interface Shot { by: Sk; side: Side; t0: number; outcome: 'goal' | 'save' | 'miss'; kind: ShotKind; from: V2; xg: number; zone: ShotZone; goalie: Sk | null; strength: Strength; ice: [(string | null)[], (string | null)[]]; assists: string[]; post: boolean }
+interface Shot { systems: GameEvent['systems']; by: Sk; side: Side; t0: number; outcome: 'goal' | 'save' | 'miss'; kind: ShotKind; from: V2; xg: number; zone: ShotZone; goalie: Sk | null; strength: Strength; ice: [(string | null)[], (string | null)[]]; assists: string[]; post: boolean }
 interface Puck {
   x: number; y: number; h: number; vx: number; vy: number; vh: number;
   carrier: Sk | null; last: Sk | null; noTouch: Sk | null; noTouchUntil: number;
@@ -596,6 +597,7 @@ export class PlayRink {
   /** the team tactics the manager calls from the d-pad: forecheck (-1 passive 1-2-2, 0 balanced, 1 aggressive 2-1-2) and breakout (0 standard, 1 stretch, 2 safe) */
   readonly forecheck: [number, number] = [0, 0];
   readonly breakout: [number, number] = [0, 0];
+  readonly attackStyle: ['shoot' | 'balanced' | 'cycle', 'shoot' | 'balanced' | 'cycle'] = ['balanced', 'balanced'];
   private pairIdx: [number, number] = [0, 0];
   private ppIdx: [number, number] = [0, 0];
   /** single changes: a tired man's place in his line taken by a fresher one from the bench (lineup id → who plays) */
@@ -808,7 +810,18 @@ export class PlayRink {
   /** Line change right now (at the next chance on the fly) for side s: everyone, only the forwards (NHL: offensive) or only the defence pair. */
   requestChange(s: Side, who: 'all' | 'F' | 'D' = 'all') { this.changeNow[s] = this.changeNow[s] && this.changeNow[s] !== who ? 'all' : who; }
   private changeNow: [false | 'all' | 'F' | 'D', false | 'all' | 'F' | 'D'] = [false, false];
-  /** The d-pad tactics: the next forecheck (balanced → aggressive → passive) or breakout (standard → stretch → safe). Returns its name. */
+  /** One atomic bench instruction; reused by pause UI and intermissions. */
+  setCoachPlan(s: Side, plan: CoachPlanId) {
+    const p = COACH_PLANS[plan];
+    this.forecheck[s] = p.forecheck === 'aggressive' ? 1 : p.forecheck === 'trap' ? -1 : 0;
+    this.breakout[s] = p.breakout; this.attackStyle[s] = p.style;
+    this.play('change', s, `План: ${p.label}. ${p.risk}`);
+  }
+  shiftEnergy(s: Side): number {
+    const men = this.skaters(s, false);
+    return men.length ? men.reduce((sum, a) => sum + a.energy, 0) / men.length : 1;
+  }
+  /** D-pad: cycle the existing individual instructions. */
   cycleForecheck(s: Side): string { const v = this.forecheck[s] === 0 ? 1 : this.forecheck[s] === 1 ? -1 : 0; this.forecheck[s] = v; return FORECHECK_NAME[v + 1]; }
   cycleBreakout(s: Side): string { this.breakout[s] = (this.breakout[s] + 1) % 3; return BREAKOUT_NAME[this.breakout[s]]; }
 
@@ -2547,12 +2560,19 @@ export class PlayRink {
       let best: { a: Sk; i: number; c: number } | null = null;
       for (const a of left) {
         const l = loc(s, a);
-        spots.forEach((sp, i) => { if (used.has(i)) return; const c = dist(l, sp) - (a.spot === i ? 3 : 0); if (!best || c < best.c) best = { a, i, c }; });
+        spots.forEach((sp, i) => { if (used.has(i)) return; const c = dist(l, sp) - (a.spot === i ? 3 : 0) + (onside ? supportRoleCost(a.arch, sp.x, sp.y) : 0); if (!best || c < best.c) best = { a, i, c }; });
       }
       if (!best) break;
       const b: { a: Sk; i: number; c: number } = best;
       used.add(b.i); left.splice(left.indexOf(b.a), 1); b.a.spot = b.i;
       let sp = spots[b.i];
+      // Only one attacking defenceman pinches; his partner stays above the puck.
+      if (onside && b.a.kindD && this.zoneIn[s] && this.puck.carrier?.side === s && !this.puck.carrier.kindD) {
+        const defs = this.skaters(s, false).filter(d => d.kindD);
+        const pinch = defs.filter(d => d.arch === 'offD' && d.energy > .5).sort((a, b) => dist(a, this.puck) - dist(b, this.puck) || a.id.localeCompare(b.id))[0];
+        if (defs.length >= 2 && b.a === pinch && loc(s, this.puck).x > 48) sp = { ...sp, x: sp.x + 1.7 };
+        if (b.a.arch === 'stayHome') sp = { ...sp, x: sp.x - .6 };
+      }
       if (onside && !this.zoneIn[s]) sp = { x: Math.min(sp.x, OPP_BLUE - 0.8), y: sp.y };
       const dr = this.drift(b.a, 0.9);
       this.setT(b.a, { x: sp.x + dr.x, y: sp.y + dr.y }, s, urg);
@@ -2593,6 +2613,11 @@ export class PlayRink {
         : bo === 2 ? [{ x: GOAL + 6, y: 2.5 }, { x: GOAL + 6, y: 27.5 }, { x: clamp(P.x + 3, GOAL + 3, BLUE - 2), y: MID - strong * 3 }]
         : [{ x: BLUE - 3, y: 2.8 }, { x: BLUE - 3, y: 27.2 }, { x: clamp(P.x + 5, GOAL + 4, BLUE), y: MID - strong * 2 }];
       ds = [{ x: Math.max(GOAL + 1.2, P.x - 3.5), y: clamp(P.y + (MID - P.y) * 0.5, 4, 26) }, { x: GOAL + 2.5, y: MID - strong * 5 }];
+    }
+    // A low board carrier needs one short outlet, not three men on the puck.
+    // The other forward remains a screen/rebound threat and the points stay high.
+    if (this.zoneIn[s] && (P.y < 3 || P.y > 27) && fs.length >= 3) {
+      fs[2] = { x: clamp(P.x - 3, OPP_BLUE + 1, OPP_GOAL - 2), y: P.y < 3 ? 5 : 25 };
     }
     if (pp && this.zoneIn[s]) this.assign([...F, ...D], [...fs, ...ds], s, 0.85, true);
     else { this.assign(F, fs, s, 0.9, true); this.assign(D, ds, s, 0.8, true); }
@@ -2806,7 +2831,7 @@ export class PlayRink {
   /** The pressing defender's stick: poke checks and body checks on the carrier. */
   private aiDefend(a: Sk, c: Sk) {
     if (a.act || this.tau < a.cool || a.stun > 0) return;
-    const d = dist(a, c), k = this.diffOf(a);
+    const d = dist(a, c), k = this.diffOf(a) / fatigueExecution(a.energy).reaction;
     const front = Math.cos(angDiff(a.fa, Math.atan2(c.y - a.y, c.x - a.x))) > 0.5;
     if (!front) return;
     // a body check first when he is on the move or along the boards (finishing the check is hockey), else the stick
@@ -2842,7 +2867,7 @@ export class PlayRink {
     if (decide && charge && this.tau < a.decideAt && this.tau - a.lastPuck > 0.2 && this.rand() < 0.7 * this.diffOf(a)) a.decideAt = this.tau;
     if (decide && this.tau >= a.decideAt) {
       const k = this.diffOf(a);
-      a.decideAt = this.tau + (pressure < 2 ? 0.2 : 0.32) / Math.min(1.2, k) + this.rand() * 0.15;
+      a.decideAt = this.tau + fatigueExecution(a.energy).reaction * (pressure < 2 ? 0.2 : 0.32) / Math.min(1.2, k) + this.rand() * 0.15;
       const net = { x: OPP_GOAL, y: MID };
       const lane = this.laneOpen(a, loc(s, net), 0.75);
       // a called-for pass from the manager's skater
@@ -2856,6 +2881,7 @@ export class PlayRink {
         // the longer the team has had it in the zone, the readier to put it on net
         const urge = (1 + clamp(this.tau - a.lastPuck - 1.5, 0, 2) * 0.15) * this.pace;
         let ps = base * (lane ? 1 : 0.3) * (a.shoot / 72) * (z === 'point' && traffic ? 1.6 : 1) * urge;
+        if (this.tau - this.lastSave < 1.3 && dist(me, net) < 5 && lane) ps = Math.max(ps, .55);
         // catch and shoot: the pass has just reached him in the circles with a lane — he lets it go at once
         // (most shots in the zone come straight off a pass, before the defence can close)
         const caught = this.tau - a.lastPuck < 0.45 && this.touches.length > 1 && this.touches[this.touches.length - 2]?.side === s;
@@ -2868,7 +2894,7 @@ export class PlayRink {
         // the next decision happens. Otherwise a rookie took open chances as
         // readily as a star, despite being slower to read the rest of the play.
         // diffOf is 1 for teammates, two humans and AI-v-AI matches.
-        ps *= k;
+        ps *= k * roleDecisions(a.arch).shot * (this.attackStyle[s] === 'shoot' ? 1.15 : this.attackStyle[s] === 'cycle' && !prime ? .86 : 1);
         // in alone on the goalie: a move first (the shot comes at the next decision)
         if ((z === 'crease' || (z === 'slot' && dist(me, net) < 6.5)) && pressure > 1.6 && this.tau > a.cool && this.tau - a.dekeBeat > 1.5 && this.rand() < 0.22 * (a.hands / 75) * k) {
           this.deke(a, 0, 0, undefined, this.aiDekeKind(a, true)); a.decideAt = this.tau + 0.35; return;
@@ -2887,7 +2913,7 @@ export class PlayRink {
       if (best) {
         const fwd = loc(s, best.m).x - me.x;
         // with a real chance of his own only a clearly better one (a tap-in at the far post) is worth the pass
-        const better = best.v > myVal + (prime ? 0.3 : 0.12 + chain * 0.06) && held > 0.35 && this.rand() < 0.6;
+        const better = best.v > myVal + (prime ? 0.3 : (0.12 + chain * 0.06) * roleDecisions(a.arch).pass * (this.attackStyle[s] === 'cycle' ? .8 : 1)) && held > 0.35 && this.rand() < 0.6;
         const bailout = (pressure < (prime ? 1.0 : 1.7) || (!!charge && !prime)) && held > 0.25 && (fwd > -4 || pressure < 1.0) && best.v > myVal - 0.15 && this.rand() < 0.5;
         // breakout: in our own end the first look is the outlet pass, not a blind clear
         const outlet = me.x < BLUE && pressure < 3 && best.v > myVal - 0.2 && this.rand() < 0.7;
@@ -3088,7 +3114,11 @@ export class PlayRink {
     const p = this.puck, s = g.side;
     this.trapezoidRule(g);
     const a = Math.atan2(p.y - g.y, p.x - g.x), b = inside({ x: g.x + Math.cos(a) * 0.7, y: g.y + Math.sin(a) * 0.7 }, 0.12);
-    p.x = b.x; p.y = b.y; p.vx = 0; p.vy = 0; p.h = 0; p.vh = 0; p.leg++;
+    // Stopping the puck on a stick must not move a legal puck across the
+    // trapezoid boundary; leave it where contact occurred in that edge case.
+    const B = loc(s, b);
+    if (inTrapezoid(GOAL - B.x, B.y - MID)) { p.x = b.x; p.y = b.y; }
+    p.vx = 0; p.vy = 0; p.h = 0; p.vh = 0; p.leg++;
     p.last = g; p.passTo = null; p.icing = null; p.noTouch = null; p.saucer = false;
     g.gk = { k: 'have', t0: this.tau, until: this.tau + 0.4 + this.look(this.tau) * 0.6 };
     this.play('loose', s, `${g.name} останавливает шайбу за воротами`, g);
@@ -3410,7 +3440,7 @@ export class PlayRink {
     // (the manager's own man: he aims with the marker, which has to mean something — a good shooter puts it close to
     // it, a poor one or a hurried one still sprays it; the AI's spread is its whole aim)
     const mine = a.manual && !!this.seatOf(a) && !long ? 0.55 : 1;
-    const sig = (long ? Math.pow(d / LONG_SHOT, 1.6) : 1) * mine * (0.16 + (88 - a.shoot) * 0.008) * (kind === 'slap' ? 1.25 : kind === 'backhand' ? 1.35 : 1) * (1 + Math.hypot(a.vx, a.vy) / 16) * (pressure < 1.4 ? 1.3 : 1) * clamp(d / 11, 0.5, 2.2) / Math.sqrt(k);
+    const sig = fatigueExecution(a.energy).shotError * (long ? Math.pow(d / LONG_SHOT, 1.6) : 1) * mine * (0.16 + (88 - a.shoot) * 0.008) * (kind === 'slap' ? 1.25 : kind === 'backhand' ? 1.35 : 1) * (1 + Math.hypot(a.vx, a.vy) / 16) * (pressure < 1.4 ? 1.3 : 1) * clamp(d / 11, 0.5, 2.2) / Math.sqrt(k);
     ty += this.gauss() * sig; th += long ? 0 : this.gauss() * sig * 0.55;
     th = Math.max(0.02, th);
     // speed of the puck
@@ -3479,7 +3509,7 @@ export class PlayRink {
     p.vx = (dx / dd) * speed; p.vy = (dy / dd) * speed; p.h = 0.05; p.vh = long ? 0.6 + power * 1.2 : (th - 0.05 + 0.5 * 9.81 * T * T) / T;
     p.noTouch = a; p.noTouchUntil = this.tau + 0.3; p.last = a; this.released(a, kind === 'tip');
     this.armIcing(a);
-    p.shot = { by: a, side: s, t0: this.tau, outcome, kind, from: { x: a.x, y: a.y }, xg, zone, goalie: g, strength: this.strength(s), ice: this.ice(), assists: this.assistsFor(a), post };
+    p.shot = { systems: this.systems(), by: a, side: s, t0: this.tau, outcome, kind, from: { x: a.x, y: a.y }, xg, zone, goalie: g, strength: this.strength(s), ice: this.ice(), assists: this.assistsFor(a), post };
     this.touches.push({ id: a.id, side: s });
     a.lastPuck = this.tau; a.cool = this.tau + 0.35;
     this.releaseRec(a, kind === 'rebound' ? 'snap' : kind, target, held);
@@ -3564,7 +3594,7 @@ export class PlayRink {
       const c = inside({ x: tx, y: ty }, 1.2); tx = c.x; ty = c.y;
       t = flight(Math.hypot(tx - p.x, ty - p.y));
     }
-    const err = this.gauss() * (0.075 - a.pass / 1800) / Math.sqrt(k);
+    const err = this.gauss() * fatigueExecution(a.energy).passError * (0.075 - a.pass / 1800) / Math.sqrt(k);
     const ang = Math.atan2(ty - p.y, tx - p.x) + err, dd = Math.hypot(tx - p.x, ty - p.y);
     tx = p.x + Math.cos(ang) * dd; ty = p.y + Math.sin(ang) * dd;
     p.carrier = null; p.dead = false; p.leg++; p.shot = null; p.saucer = saucer;
@@ -4300,7 +4330,13 @@ export class PlayRink {
         continue;
       }
       // out behind his net for it: he stops it with his stick; on it already, or in a jump: nothing more here
-      if (!shot && g.gk?.k === 'fetch' && p.h < 0.4 && dist(g, p) < 0.95 && Math.hypot(p.vx - g.vx, p.vy - g.vy) < 16) { this.goalieGather(g); return; }
+      if (!shot && g.gk?.k === 'fetch' && p.h < 0.4 && dist(g, p) < 0.95 && Math.hypot(p.vx - g.vx, p.vy - g.vy) < 16) {
+        const current = loc(s, p);
+        // Recheck the CURRENT puck, not only its earlier predicted intercept.
+        if (inTrapezoid(GOAL - current.x, current.y - MID)) { this.goalieGather(g); return; }
+        g.gk = undefined; g.gkCool = this.tau + 1.5;
+        continue;
+      }
       if (g.gk && g.gk.k !== 'fetch') continue;
       if (!shot && p.h < 1.1 && segDist(g, { x: ox, y: oy }, p) < 0.5 && !(p.noTouch === g && this.tau < p.noTouchUntil)) {
         // a pass across the crease or a loose puck into his pads
@@ -4389,8 +4425,11 @@ export class PlayRink {
   private missed(shot: Shot, post: boolean) {
     if (this.puck.shot !== shot) return;
     this.puck.shot = null;
-    this.out.push({ type: 'shot', side: shot.side, shooter: shot.by.id, goalie: shot.goalie?.id ?? null, outcome: 'miss', post: post || shot.post, assists: [], strength: shot.strength, shotType: shot.kind, ...this.pct(shot), xg: shot.xg, zone: shot.zone, ice: shot.ice });
+    this.out.push({ type: 'shot', systems: shot.systems, side: shot.side, shooter: shot.by.id, goalie: shot.goalie?.id ?? null, outcome: 'miss', post: post || shot.post, assists: [], strength: shot.strength, shotType: shot.kind, ...this.pct(shot), xg: shot.xg, zone: shot.zone, ice: shot.ice });
     if (!post) this.play('wide', shot.side, `Мимо: ${shot.by.name}`, shot.by);
+  }
+  private systems(): NonNullable<GameEvent['systems']> {
+    return ([0, 1] as const).map(s => ({ forecheck: this.forecheck[s] === 1 ? 'aggressive' : this.forecheck[s] === -1 ? 'trap' : 'balanced', style: this.attackStyle[s] })) as NonNullable<GameEvent['systems']>;
   }
   private pct(shot: Shot) { return { x: Math.round(shot.from.x / 0.6 * 10) / 10, y: Math.round(shot.from.y / 0.3 * 10) / 10 }; }
   private block(a: Sk, shot: Shot) {
@@ -4399,7 +4438,7 @@ export class PlayRink {
     const ang = this.rand() * Math.PI * 2;
     p.vx = Math.cos(ang) * 4 + p.vx * 0.1; p.vy = Math.sin(ang) * 4 + p.vy * 0.1; p.vh = 0; p.h = Math.min(p.h, 0.2); p.leg++;
     p.noTouch = a; p.noTouchUntil = this.tau + 0.25; p.last = a; p.icing = null;
-    this.out.push({ type: 'shot', side: shot.side, shooter: shot.by.id, goalie: shot.goalie?.id ?? null, outcome: 'block', blocker: a.id, assists: [], strength: shot.strength, shotType: shot.kind, ...this.pct(shot), xg: shot.xg, zone: shot.zone, ice: shot.ice });
+    this.out.push({ type: 'shot', systems: shot.systems, side: shot.side, shooter: shot.by.id, goalie: shot.goalie?.id ?? null, outcome: 'block', blocker: a.id, assists: [], strength: shot.strength, shotType: shot.kind, ...this.pct(shot), xg: shot.xg, zone: shot.zone, ice: shot.ice });
     this.play('block', a.side, `Блок-шот: ${a.name}`, a);
     // the blocker comes up with it about half the time; otherwise it bounces back out, not onto the shooter's stick
     if (a.on === 'ice' && this.rand() < 0.38 + a.def / 450) { const b = this.blade(a); p.x = b.x; p.y = b.y; p.vx = a.vx; p.vy = a.vy; this.take(a, false); return; }
@@ -4422,7 +4461,7 @@ export class PlayRink {
     const p = this.puck;
     p.shot = null;
     this.shots[shot.side]++;
-    this.out.push({ type: 'shot', side: shot.side, shooter: shot.by.id, goalie: g.id, outcome: 'save', assists: [], strength: shot.strength, shotType: shot.kind, ...this.pct(shot), xg: shot.xg, zone: shot.zone, ice: shot.ice });
+    this.out.push({ type: 'shot', systems: shot.systems, side: shot.side, shooter: shot.by.id, goalie: g.id, outcome: 'save', assists: [], strength: shot.strength, shotType: shot.kind, ...this.pct(shot), xg: shot.xg, zone: shot.zone, ice: shot.ice });
     this.lastSave = this.tau;
     // caught (a high shot more often) or kicked out as a rebound
     // (a high one on his blocker side is hard to hold: it mostly goes off the blocker)
@@ -4507,7 +4546,7 @@ export class PlayRink {
     this.score[side]++;
     this.goalsFor.push({ id: last.id, side, tau: this.tau, clock: this.clock });
     const pctFrom = { x: Math.round(from.x / 0.6 * 10) / 10, y: Math.round(from.y / 0.3 * 10) / 10 };
-    this.out.push({ type: 'shot', side, shooter: last.id, goalie: shot?.goalie?.id ?? g?.id ?? null, outcome: 'goal', assists, strength, shotType: kind, ...pctFrom, xg, zone, ice: shot?.ice ?? this.ice() });
+    this.out.push({ type: 'shot', systems: shot?.systems ?? this.systems(), side, shooter: last.id, goalie: shot?.goalie?.id ?? g?.id ?? null, outcome: 'goal', assists, strength, shotType: kind, ...pctFrom, xg, zone, ice: shot?.ice ?? this.ice() });
     this.play('goal', side, `ГОЛ! ${last.name}`, last);
     const rel = [...this.releases].reverse().find(r => r.id === last.id);
     this.clips.push({ e: { tau: this.tau, scorer: last.id, side, kind, release: rel?.t ?? this.tau - 0.4, strength }, clip: null });

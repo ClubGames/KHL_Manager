@@ -1,3 +1,4 @@
+import { MatchReview } from './MatchReview';
 import { dressedTeam } from '../game/uniforms';
 import { useEffect, useMemo, useState } from 'react';
 import type { Game, GameEvent } from '../types';
@@ -189,6 +190,7 @@ export function GameBox({ gameId, onClose }: { gameId: number; onClose: () => vo
             </div>
           )}
 
+          <MatchReview result={r} home={H} away={A} players={P} onReplay={setReplay} />
           {r.so && <ShootoutBoard events={r.events} home={H} away={A} players={P} className="mt-4" tally={r.periodScores[r.periodScores.length - 1] as [number, number] | undefined} />}
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4">
