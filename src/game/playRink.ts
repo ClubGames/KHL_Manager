@@ -3,7 +3,7 @@ import type { GameEvent, Lineup, Player, ShotZone, Strength, Team } from '../typ
 import type { FoulMove, Key, LiveFrame, ReplayClip, Track } from './rinkPlayback';
 import { FIGHT_DUR, FOUL_MOVE_DUR, foulMove } from './rinkPlayback';
 import { coast, steer } from './skating';
-import { FOREHAND_OFFSET, carryOffset, bladePoint, handledOffset } from './stickHandling';
+import { carryOffset, bladePoint, bladeOffset, handledOffset, dekeOffset, windupOffset, type StickOffset, type StickDeke } from './stickHandling';
 import type { RinkPlay, PlayKind } from './rinkAI';
 import { BOARDS_H, FACEOFF_SPOTS, RINK, glassTop, inBenchFront, inTrapezoid } from './rinkGeometry';
 import { goalieSavePct } from './ratings';
@@ -92,7 +92,7 @@ export interface PadState { mx: number; my: number; sprint: boolean; shoot: bool
   dekeSide?: 1 | -1 }
 export const NO_PAD: PadState = { mx: 0, my: 0, sprint: false, shoot: false, pass: false, deke: false, swap: false };
 /** The kinds of dekes and body checks (the 3D figures act them out). */
-export type DekeKind = 'side' | 'toe' | 'between' | 'spin' | 'fake';
+export type DekeKind = StickDeke;
 export type CheckKind = 'shoulder' | 'hip' | 'pin';
 /** The clock while short-handed (see PlayOpts.penaltyClock). */
 export type PenaltyClock = 'period' | 'real' | 2 | 4;
@@ -290,11 +290,11 @@ export function shotZone(p: V2): ShotZone {
 }
 
 type Act =
-  | { k: 'windup'; t0: number; what: 'shot' | 'pass'; fire?: boolean }
+  | { k: 'windup'; t0: number; what: 'shot' | 'pass'; fire?: boolean; blade?: StickOffset; bladeAt?: number }
   | { k: 'check'; t0: number; tgt: Sk; done: boolean; kind: CheckKind; onPuck: boolean; light?: boolean }
   | { k: 'reach'; t0: number; done: boolean }
   | { k: 'poke'; t0: number; done: boolean; lift?: boolean }
-  | { k: 'deke'; t0: number; s: 1 | -1; kind: DekeKind }
+  | { k: 'deke'; t0: number; s: 1 | -1; kind: DekeKind; blade?: StickOffset }
   /** the puck kicked off the skate (ahead onto his own stick, or a pass taken on the skate) */
   | { k: 'kick'; t0: number }
   /** a stick sweep (R1 held on defence): the blade swept along the ice side to side, `at` the next sweep through */
@@ -2864,6 +2864,11 @@ export class PlayRink {
         // a real chance — in the slot or at the crease with a lane to the net: he puts it on net (quickly, not after a
         // look around for a pass); a man right on him rushes it a little less often
         if (prime) ps = (z === 'crease' ? 0.8 : 0.6) * clamp(a.shoot / 72, 0.8, 1.2) * (pressure < 1.2 ? 0.5 : 1);
+        // Difficulty affects recognizing the shooting window, not just how soon
+        // the next decision happens. Otherwise a rookie took open chances as
+        // readily as a star, despite being slower to read the rest of the play.
+        // diffOf is 1 for teammates, two humans and AI-v-AI matches.
+        ps *= k;
         // in alone on the goalie: a move first (the shot comes at the next decision)
         if ((z === 'crease' || (z === 'slot' && dist(me, net) < 6.5)) && pressure > 1.6 && this.tau > a.cool && this.tau - a.dekeBeat > 1.5 && this.rand() < 0.22 * (a.hands / 75) * k) {
           this.deke(a, 0, 0, undefined, this.aiDekeKind(a, true)); a.decideAt = this.tau + 0.35; return;
@@ -3428,7 +3433,9 @@ export class PlayRink {
         const corner = 0.55 + 0.75 * Math.pow(Math.abs(ty - MID) / POST, 2) + 0.25 * clamp(th / BAR, 0, 1);
         const speedF = Math.pow(speed / 27, 1.3);
         const screen = this.onIce().some(x => x !== a && x !== g && !x.goalie && segDist(x, a, target) < 0.5 && dist(x, target) < 6 && dist(x, target) > 0.6) ? 1.45 : 1;
-        const off = this.goalieOff(g, a), move = 1 + clamp(off - 0.3, 0, 2.2) * 1.5;
+        // The goalie tracks the puck, not the shooter's hips. Judging his angle
+        // against the body penalized a correct save position after a lateral drag.
+        const off = this.goalieOff(g, p), move = 1 + clamp(off - 0.3, 0, 2.2) * 1.5;
         const rebound = kind === 'rebound' ? 1.5 : 1;
         const dekeF = this.tau - a.dekeBeat < 0.7 && d < a.dekeR ? a.dekeF : 1;
         const tip = kind === 'tip' ? 1.5 : 1;
@@ -3753,6 +3760,13 @@ export class PlayRink {
     a.lastPuck = this.tau; a.cool = this.tau + 0.3;
     this.releaseRec(a, 'pass', t, 0.2);
   }
+  /** A newly assigned carrier (faceoff, penalty shot or restored setup) may not
+   * have had a puck tick yet. Never load from an obsolete point metres away. */
+  private heldBlade(a: Sk): StickOffset {
+    return dist(a, this.puck) <= 1.7
+      ? bladeOffset(a.x, a.y, a.fa, this.puck)
+      : carryOffset(a.hand, this.tau, Math.hypot(a.vx, a.vy), a.id.length);
+  }
   private deke(a: Sk, mx: number, my: number, forced?: 1 | -1, kindIn?: DekeKind) {
     // the side: where the stick points across his skating line, else away from the nearest defender
     const opps = this.skaters((1 - a.side) as Side, false);
@@ -3764,7 +3778,7 @@ export class PlayRink {
       else if (nearest) s = ((nearest.x - a.x) * -Math.sin(a.fa) + (nearest.y - a.y) * Math.cos(a.fa)) > 0 ? -1 : 1;
     }
     const kind: DekeKind = kindIn ?? 'side';
-    a.act = { k: 'deke', t0: this.tau, s, kind };
+    a.act = { k: 'deke', t0: this.tau, s, kind, blade: this.heldBlade(a) };
     a.cool = this.tau + DEKE_DUR[kind] + 0.3;
     const g = this.goalieOf((1 - a.side) as Side);
     const nx = -Math.sin(a.fa) * s, ny = Math.cos(a.fa) * s;
@@ -4189,23 +4203,22 @@ export class PlayRink {
       // on the blade, a stick length ahead; stickhandled forehand to backhand while he skates; a deke pulls it wide
       const sp = Math.hypot(c.vx, c.vy);
       const carry = carryOffset(c.hand, this.tau, sp, c.id.length);
-      let off = c.act?.k === 'windup' ? c.hand * FOREHAND_OFFSET : carry.lateral;
-      let reach = carry.forward;
-      let fa = c.fa;
+      let off = carry.lateral, reach = carry.forward, fa = c.fa;
       if (c.act?.k === 'deke') {
-        const u = clamp((this.tau - c.act.t0) / DEKE_DUR[c.act.kind], 0, 1), bell = Math.sin(Math.PI * u), sd = c.act.s;
-        // (out of the stickhandling and back into it: the puck does not jump across the blade as the move starts or ends)
-        const dr = off, ease = smooth01(Math.min(u, 1 - u) / 0.2);
-        if (c.act.kind === 'side') off = sd * 0.55 * bell + dr * (1 - bell);
-        else if (c.act.kind === 'toe') { off = sd * 0.6 * bell + dr * (1 - bell); reach = REACH - 0.42 * bell; }
-        else if (c.act.kind === 'between') { off = sd * 0.35 * Math.sin(Math.PI * 2 * u) + dr * (1 - bell); reach = REACH - 1.05 * bell; }
-        else if (c.act.kind === 'spin') { fa = c.fa + sd * Math.PI * 2 * smooth01(u); reach = REACH + (0.62 - REACH) * ease; off = dr * (1 - ease); }
-        else { reach = REACH + (0.5 - REACH) * ease; off = dr * (1 - ease); }
+        const d = dekeOffset(carry, c.act.kind, (this.tau - c.act.t0) / DEKE_DUR[c.act.kind], c.act.s, c.act.blade);
+        off = d.lateral; reach = d.forward; fa += d.turn;
       }
       // the manager's stickhandling: the blade carries the puck where his skill stick holds it
       const zc = this.seatOf(c);
-      if (c.manual && zc?.handle && (!c.act || (zc.handleFast && c.act.k === 'windup' && c.act.what === 'pass'))) { off = handledOffset(c.hand, zc.handle.lat, zc.handleFast); reach = carry.forward + zc.handle.fwd * 0.22; }
-      if (c.act?.k === 'windup' && !(zc?.handleFast && zc.handle && c.act.what === 'pass')) reach = c.act.what === 'shot' ? 0.5 : 0.6;
+      const handling = c.manual && zc?.handle && (!c.act || (zc.handleFast && c.act.k === 'windup' && c.act.what === 'pass'));
+      if (handling && zc?.handle) { off = handledOffset(c.hand, zc.handle.lat, zc.handleFast); reach = carry.forward + zc.handle.fwd * 0.22; }
+      if (c.act?.k === 'windup' && !handling) {
+        // Capture once, including a manually held backhand. A fast-handling pass
+        // can be held for seconds before this load starts: use its own clock.
+        if (!c.act.blade) { c.act.blade = this.heldBlade(c); c.act.bladeAt = this.tau; }
+        const w = windupOffset(c.act.blade, this.tau - (c.act.bladeAt ?? c.act.t0), c.act.what, c.hand);
+        reach = w.forward; off = w.lateral;
+      }
       // pulled in from full stretch
       if (c.act?.k === 'reach') { reach = REACH + 0.55 * (1 - smooth01((this.tau - c.act.t0) / REACH_DUR / 0.6 - 0.66)); off = 0; }
       // board play: the puck in his skates against the boards; protecting it: out on the side away from the nearest checker
