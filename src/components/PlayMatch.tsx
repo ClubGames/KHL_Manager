@@ -1,3 +1,6 @@
+import { MatchReview } from './MatchReview';
+import { CoachPlan } from './CoachPlan';
+import { COACH_PLANS, coachPlanOf, shiftWarning, type CoachPlanId } from '../game/hockeyIQ';
 import { dressedTeam } from '../game/uniforms';
 import { MatchExit } from './MatchExit';
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
@@ -198,11 +201,13 @@ export function PlayMatchCore({ sim, H, A, P, userIdx, onDone, standalone, onCan
   useCrowdVerdict(phase === 'final' || phase === 'outro' || (!!shootoutOnly && phase === 'shootout'), sim.score[0] > sim.score[1]);
   const [paused, setPaused] = useState(false);
   const [help, setHelp] = useState(false);
+  const [coachPlan, setCoachPlan] = useState<CoachPlanId | undefined>(coachPlanOf(sim.tactics[userIdx].forecheck, sim.tactics[userIdx].style));
   /** the settings open over the pause menu / the intermission (without the ones the match runs with) */
   const [setOpen, setSetOpen] = useState(false);
   /** what the match runs with, fixed when it starts (the settings may change in the menus meanwhile) */
   const fixed = useRef<{ periodMinutes: Settings['playPeriod']; penaltyClock: Settings['playPenaltyClock']; difficulty: Settings['playDifficulty'] } | null>(null);
   const [busy, setBusy] = useState(false);
+  const plannedBreakout = useRef(coachPlan ? COACH_PLANS[coachPlan].breakout : 0);
   const [hud, setHud] = useState<Hud | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [replay, setReplay] = useState<GoalItem | null>(null);
@@ -258,6 +263,12 @@ export function PlayMatchCore({ sim, H, A, P, userIdx, onDone, standalone, onCan
     window.setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), ms);
   };
 
+  const choosePlan = (id: CoachPlanId) => {
+    setCoachPlan(id); plannedBreakout.current = COACH_PLANS[id].breakout;
+    const p = COACH_PLANS[id]; sim.setForecheck(userIdx, p.forecheck); sim.setAttackStyle(userIdx, p.style);
+    rink.current?.setCoachPlan(userIdx, id);
+  };
+
   const blockKind = (): BlockKind => (sim.status === 'ot' ? (sim.playoff ? 'ot5' : 'ot3') : sim.status === 'so' ? 'so' : 'reg');
 
   const startBlock = () => {
@@ -286,6 +297,13 @@ export function PlayMatchCore({ sim, H, A, P, userIdx, onDone, standalone, onCan
       goalies: [sim.goalies[0] ?? sim.team(0).lineup.starterG, sim.goalies[1] ?? sim.team(1).lineup.starterG], box, score: [sim.score[0], sim.score[1]], period: sim.period,
       timeouts: [timeouts.current[0], timeouts.current[1]],
     });
+    if (coachPlan) rink.current.setCoachPlan(userIdx, coachPlan);
+    else {
+      const fc = sim.tactics[userIdx].forecheck;
+      rink.current.forecheck[userIdx] = fc === 'aggressive' ? 1 : fc === 'trap' ? -1 : 0;
+      rink.current.attackStyle[userIdx] = sim.tactics[userIdx].style;
+      rink.current.breakout[userIdx] = plannedBreakout.current;
+    }
     ticker.tau = 0; ticker.sec = 0;
     setPaused(false);
     setPhase('playing');
@@ -412,8 +430,8 @@ export function PlayMatchCore({ sim, H, A, P, userIdx, onDone, standalone, onCan
     if (c === 'change') { k.requestChange(userIdx); toast('Смена звена'); }
     if (c === 'changeF') { k.requestChange(userIdx, 'F'); toast('Смена звена нападения'); }
     if (c === 'changeD') { k.requestChange(userIdx, 'D'); toast('Смена пары защитников'); }
-    if (c === 'forecheck') toast(`Форчекинг: ${k.cycleForecheck(userIdx)}`);
-    if (c === 'breakout') toast(`Выход из зоны: ${k.cycleBreakout(userIdx)}`);
+    if (c === 'forecheck') { toast(`Форчекинг: ${k.cycleForecheck(userIdx)}`); setCoachPlan(undefined); sim.setForecheck(userIdx, k.forecheck[userIdx] === 1 ? 'aggressive' : k.forecheck[userIdx] === -1 ? 'trap' : 'balanced'); }
+    if (c === 'breakout') { toast(`Выход из зоны: ${k.cycleBreakout(userIdx)}`); setCoachPlan(undefined); plannedBreakout.current = k.breakout[userIdx]; }
     if (c === 'replay') { const g = goals.current[goals.current.length - 1]; if (g) openReplay(g); }
     if (c === 'timeout') timeout(k);
   };
@@ -595,7 +613,7 @@ export function PlayMatchCore({ sim, H, A, P, userIdx, onDone, standalone, onCan
               <div className={cn('rounded-sm px-2 py-1 text-white text-xs', touchUI ? 'bg-black/25 [text-shadow:0_1px_2px_rgba(0,0,0,.85)]' : 'bg-black/55 backdrop-blur-sm')}>
                 <div className="flex items-center gap-1.5"><b className="text-[#ffd23f] tabular">#{ctlName.number}</b><span className="truncate" data-play-ctl>{ctlName.name}</span><span className="ml-auto text-[10px] text-white/60">{ctlName.position}</span></div>
                 {hud.move && <div className="mt-0.5 text-[10px] font-semibold uppercase tracking-wide text-ice" data-play-move>{hud.move}</div>}
-                <div className="mt-1 h-1 rounded bg-white/15 overflow-hidden" title="Силы"><div className={cn('h-full', hud.energy > 0.5 ? 'bg-ok' : hud.energy > 0.25 ? 'bg-amber' : 'bg-accent')} style={{ width: `${Math.round(hud.energy * 100)}%` }} data-play-energy /></div>
+                <div className="mt-1 h-1 rounded bg-white/15 overflow-hidden" title="Силы"><div className={cn('h-full', hud.energy > 0.5 ? 'bg-ok' : hud.energy > 0.25 ? 'bg-amber' : 'bg-accent')} style={{ width: `${Math.round(hud.energy * 100)}%` }} data-play-energy /></div>{shiftWarning(hud.energy) && <div className="text-[10px] text-amber mt-1" data-shift-warning>Игрок устал · готовьте смену</div>}
               </div>
             )}
             {hud.power > 0 && (
@@ -660,6 +678,7 @@ export function PlayMatchCore({ sim, H, A, P, userIdx, onDone, standalone, onCan
             <SettingPick label="Сложность" value={settings.playDifficulty} options={[['rookie', 'Новичок'], ['pro', 'Профи'], ['star', 'Звезда']]} onChange={(v) => setSettings({ playDifficulty: v })} id="playDifficulty" />
             <SettingPick label="Вид" value={settings.matchView} options={[['3d', '3D'], ['2d', '2D']]} onChange={(v) => setSettings({ matchView: v })} id="matchView" />
           </div>
+          {!shootoutOnly && <CoachPlan value={coachPlan} onChange={choosePlan} />}
           <Controls device={device} />
           <div className="flex gap-2 mt-4 flex-wrap justify-center">
             <Button variant="primary" size="lg" onClick={begin} data-play-start><Icon name="play" /> {shootoutOnly ? 'Начать серию' : 'Начать матч'}</Button>
@@ -693,6 +712,7 @@ export function PlayMatchCore({ sim, H, A, P, userIdx, onDone, standalone, onCan
             <Button variant="ghost" onClick={simRest} disabled={busy} data-play-simrest>{busy ? 'Симуляция…' : shootoutOnly ? 'Досимулировать серию' : 'Досимулировать матч'}</Button>
             {standalone && <Button variant="ghost" onClick={standalone.onQuit} data-play-quit>Выйти в меню</Button>}
           </div>
+          {!hud?.so && <CoachPlan value={coachPlan} energy={rink.current?.shiftEnergy(userIdx)} onChange={choosePlan} onChangeLine={() => { rink.current?.requestChange(userIdx); toast('Смена заказана: игроки дождутся безопасного момента.'); }} />}
           {help && <div className="mt-3 w-full"><Controls device={device} /></div>}
         </Sheet>
       )}
@@ -701,6 +721,7 @@ export function PlayMatchCore({ sim, H, A, P, userIdx, onDone, standalone, onCan
       {phase === 'break' && !setOpen && (
         <Sheet>
           <h2 className="font-display text-xl mb-1">{periodLabel} завершён</h2>
+          <CoachPlan value={coachPlan} onChange={choosePlan} />
           <BoxLine sim={sim} home={H.short} away={A.short} />
           <GoalList goals={goals.current} P={P} onReplay={(g) => setReplay(g)} />
           {blockKind() === 'so' && (() => {
@@ -740,6 +761,10 @@ export function PlayMatchCore({ sim, H, A, P, userIdx, onDone, standalone, onCan
           <div className="font-display text-3xl tabular mb-1">{H.short} {sim.score[0]} : {sim.score[1]} {A.short}{sim.status === 'done' && sim.period > 3 ? (soEvents.length ? ' (Б)' : ' (ОТ)') : ''}</div>
           <BoxLine sim={sim} home={H.short} away={A.short} />
           <GoalList goals={goals.current} P={P} onReplay={(g) => setReplay(g)} />
+          {sim.status === 'done' && <MatchReview result={sim.result()} home={H} away={A} players={P} onReplay={e => {
+            const g = goals.current.find(g => g.event === e || (g.event.sec === e.sec && g.event.period === e.period && g.event.player === e.player));
+            if (g) openReplay(g);
+          }} />}
           {standalone ? (
             <div className="flex gap-2 mt-4 flex-wrap justify-center">
               <Button variant="primary" size="lg" onClick={standalone.onAgain} data-play-again>Ещё матч</Button>

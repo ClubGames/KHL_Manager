@@ -1,6 +1,6 @@
 // CHROMIUM_PATH=/tmp/chromium node scripts/replay-presentation-ui-test.mjs
 import assert from 'node:assert/strict';
-import { chromium } from '@playwright/test';
+import { chromium, expect } from '@playwright/test';
 const browser = await chromium.launch({ ...(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {}), args: ['--no-sandbox', '--enable-webgl', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
 const base = process.env.BASE_URL ?? 'http://localhost:5173';
 const errors = [];
@@ -14,7 +14,7 @@ try {
   const p = await pageFor(); let releaseModel;
   // This test deliberately withholds the GLB; don't let the driver's separate
   // timeout turn it into the fallback test while software shaders compile.
-  await p.addInitScript(() => { const timer = window.setTimeout; window.setTimeout = (fn, ms, ...args) => timer(fn, ms === 30000 ? 60000 : ms, ...args); });
+  await p.addInitScript(() => { const timer = window.setTimeout; window.setTimeout = (fn, ms, ...args) => timer(fn, ms === 30000 ? 120000 : ms, ...args); });
   const modelGate = new Promise(resolve => { releaseModel = resolve; });
   await p.route('**/src/assets/hockey-player.glb', async route => { await modelGate; await route.continue(); });
   await p.goto(base + '/scripts/fixtures/replay-preview.html');
@@ -22,8 +22,8 @@ try {
   await p.waitForTimeout(800);
   assert.equal(await slider(p).inputValue(), '0', 'cold model loading consumed the start of the clip');
   releaseModel();
-  await p.locator('[data-replay-models="rigged"]').waitFor({ timeout: 20000 });
-  await p.locator('[data-replay-preparing]').waitFor({ state: 'detached', timeout: 20000 });
+  await p.locator('[data-replay-models="rigged"]').waitFor({ timeout: 60000 });
+  await p.locator('[data-replay-preparing]').waitFor({ state: 'detached', timeout: 60000 });
   await p.getByRole('button', { name: 'Пауза повтора', exact: true }).click();
   const clip = await p.evaluate(() => window.replayPreview.clip);
   await p.locator('[data-replay-impact]').click();
@@ -44,8 +44,8 @@ try {
   await p.evaluate(() => window.replayPreview.mount());
   await p.locator('[data-replay-models="rigged"]').waitFor();
   await p.locator('[data-replay-preparing]').waitFor({ state: 'detached' });
-  await p.waitForTimeout(350);
-  assert.ok(Number(await slider(p).inputValue()) > 0, 'cached replay failed to start');
+  // Software WebGL can spend more than one frame budget preparing shaders.
+  await expect.poll(async () => Number(await slider(p).inputValue()), { timeout: 10000, message: 'cached replay failed to start' }).toBeGreaterThan(0);
   console.log('✓ cold loading waits, rigged start, deterministic impact seek, shot shortcut and cached reopen');
   await p.close();
   // No WebGL is a playable fallback, not an infinite preparing overlay.

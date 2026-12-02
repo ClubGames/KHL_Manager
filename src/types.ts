@@ -315,6 +315,8 @@ export interface Game {
 export type EventType = 'period_start' | 'period_end' | 'goal' | 'shot' | 'miss' | 'penalty' | 'hit' | 'so_goal' | 'so_miss' | 'info';
 
 export interface GameEvent {
+  /** Actual systems at shot release; optional for older saves. */
+  systems?: [Pick<TeamTactics, 'forecheck' | 'style'>, Pick<TeamTactics, 'forecheck' | 'style'>];
   sec: number;
   period: number;
   time: string;

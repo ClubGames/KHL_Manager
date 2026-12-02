@@ -1,3 +1,6 @@
+import { MatchReview } from './MatchReview';
+import { CoachPlan } from './CoachPlan';
+import { COACH_PLANS, coachPlanOf } from '../game/hockeyIQ';
 import { dressedTeam } from '../game/uniforms';
 import { MatchExit } from './MatchExit';
 import { memo, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
@@ -829,6 +832,11 @@ export function Match({ game, onFinished, onCancel, onBack }: { game: Game; onFi
   const coachPanel = (
     <Panel title="Тренерский мостик (на лету)" data-live-coaching>
             <div className="space-y-2.5 text-xs">
+              <CoachPlan value={coachPlanOf(forecheck, attackStyle)} disabled={status === 'done'} onChange={id => {
+                const plan = COACH_PLANS[id];
+                setForecheckState(plan.forecheck); setAttackStyleState(plan.style);
+                applyLiveCoaching(() => { sim.setForecheck(userIdx, plan.forecheck); sim.setAttackStyle(userIdx, plan.style); return `План тренера: ${plan.label}. ${plan.risk}`; });
+              }} />
               <div>
                 <div className="text-[11px] uppercase tracking-wider text-muted mb-1">Форчекинг и средняя зона</div>
                 <div className="grid grid-cols-3 gap-1">
@@ -1388,6 +1396,7 @@ export function Match({ game, onFinished, onCancel, onBack }: { game: Game; onFi
               <ShotMap shots={res.shotMap ?? stats.shotMap} home={H} away={A} players={P} compact />
             </div>
           )}
+          <MatchReview result={res} home={H} away={A} players={P} onReplay={e => setReplayEvent(e)} />
           {res.so && <ShootoutBoard events={res.events} home={H} away={A} players={P} className="mt-3 w-full max-w-lg" tally={res.periodScores[res.periodScores.length - 1] as [number, number] | undefined} />}
           <div className="mt-3 w-full max-w-lg text-left text-xs max-h-48 overflow-y-auto" data-final-goals>
             {res.scorers.length > 0 && <div className="text-[11px] uppercase tracking-wider text-muted mb-1">Голы · нажмите «▶ Повтор», чтобы посмотреть 3D-повтор</div>}

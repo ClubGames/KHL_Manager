@@ -105,6 +105,16 @@ test('playing it outside the trapezoid: a delayed minor for delay of game — se
   assert.equal(k2.pending.length, 0, 'inside the trapezoid: no call');
 });
 
+test('a legal stop at the trapezoid edge stays legal when put on the stick', () => {
+  const k = make(12); toPlay(k); k.mode = 'play'; park(k);
+  const g = home(k); g.x = 2; g.y = 18.4;
+  puckAt(k, 2, 18.8);
+  k.goalieGather(g);
+  assert.ok(inTrapezoid(GL - k.puck.x, k.puck.y - MID), 'cosmetic stop moved the puck outside the legal area');
+  k.goaliePlays(g, 99);
+  assert.equal(k.pending.length, 0, 'AI turned a legal stop into its own delay penalty');
+});
+
 test('a loose puck out of his crease, an attacker coming: he jumps out — lies on it in the crease, knocks it away out of it', () => {
   const outcomes: string[] = [];
   for (const [px, att] of [[5.6, 8.6], [5.8, 9.0], [7.0, 10.2], [7.2, 10.5], [6.2, 9.4], [6.9, 9.9]] as const) {
@@ -168,9 +178,10 @@ test('the freezes: the glove, covered, pressed to his chest, lying on it — eac
 
 test('whole periods: the goalies go out for pucks behind the net, jump out, stay out of the box', () => {
   let fetch = 0, jumps = 0, gpens = 0, maxOut = 0, periods = 0;
-  // (three periods, and more — up to nine — until he has gone behind the net for one: a rare play, about one period in
-  // five or six, so three alone was a coin toss whenever anything else in the game changed)
-  for (let g = 0; g < 3 || (fetch === 0 && g < 9); g++) {
+  // (three periods, and more — up to eighteen — until he has gone behind the net for one: a rare play, about one period in
+  // five or six; role/decision changes alter the seeded stream. Keep the direct
+  // controlled fetch tests above and sample more periods without relaxing any invariant.)
+  for (let g = 0; g < 3 || (fetch === 0 && g < 18); g++) {
     periods++;
     const [H, A] = pair(60 + g);
     const k = new PlayRink({ home: H, away: A, players: P, lineups: [H.lineup, A.lineup], userSide: null, kind: 'reg', periodMinutes: 20, seed: 777 + g }) as any;
