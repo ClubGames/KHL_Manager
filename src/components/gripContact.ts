@@ -64,6 +64,8 @@ export function fitGripContact(topIn: Vector3, direction: Vector3, gapIn: number
 /** Last displayed common grip; kept in character space across mirrored/world-transformed rigs. */
 export type GripContactFrame = { top: Vector3; dir: Vector3; gap: number; wrists: Vector3[]; elbows: Vector3[]; orientations: Quaternion[] };
 type ContactInput = {
+  /** Stance-specific floor; applied inside the same temporal sliding bounds. */
+  minimumGap?: number;
   top: Vector3; dir: Vector3; gap: number; choke: number; length: number;
   arms: readonly [GripArm, GripArm]; body: readonly Capsule[]; obstacles: readonly Capsule[];
   previous: GripContactFrame | null; previousPoles: (Vector3 | null | undefined)[]; dt: number; planted?: number;
@@ -110,9 +112,11 @@ function orientArm(arm: GripArm, aim: Vector3, previous: Quaternion | undefined,
 export function solveGripContact(input: ContactInput) {
   const { top, dir: direction, arms: rawArms, body: caps, obstacles: stickCaps, previous, previousPoles, dt, choke: t, length } = input;
   const desiredGap = Math.max(GRIP.near, Math.min(GRIP.far, input.gap));
-  const minGap = GRIP.near + (.30 - GRIP.near) * (input.planted ?? 0);
+  const minGap = Math.max(GRIP.near + (.30 - GRIP.near) * (input.planted ?? 0), input.minimumGap ?? GRIP.near);
+  // A newly wider ready/draw target must not jump over the previous gap's
+  // per-frame upper bound: that inverted interval snapped wrists on entry.
   const bounds: [number, number] = previous && dt > 0
-    ? [Math.max(minGap, previous.gap - 1.6 * dt), Math.min(GRIP.far, previous.gap + 1.6 * dt)] : [minGap, GRIP.far];
+    ? [Math.max(Math.min(minGap, previous.gap + 1.6 * dt), previous.gap - 1.6 * dt), Math.min(GRIP.far, previous.gap + 1.6 * dt)] : [minGap, GRIP.far];
   let best: { fit: ReturnType<typeof fitGripContact>; targets: Vector3[]; poles: Vector3[]; orientations: Quaternion[]; cost: number; error: number } | undefined;
   const alternatives = [direction];
   for (const axis of [new Vector3(1, 0, 0), new Vector3(0, 1, 0), new Vector3(0, 0, 1)])

@@ -4,14 +4,16 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Профили хвата · сравнение</title>
 <style>
-*{box-sizing:border-box}body{margin:0;background:#101c27;color:#e6f0f6;font:14px system-ui}header{padding:14px 18px;display:flex;gap:12px;align-items:center;flex-wrap:wrap}button,select{font:inherit;color:inherit;background:#254152;border:1px solid #547080;padding:8px;border-radius:5px}input{accent-color:#5ce3bb}main{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;padding:8px}article{height:340px;position:relative;border:1px solid #345263;background:#172b38;border-radius:8px;overflow:hidden}h2{position:absolute;top:9px;left:12px;margin:0;font-size:15px;pointer-events:none}.measure{position:absolute;bottom:8px;left:12px;right:8px;font:12px ui-monospace,monospace;color:#c3e3e9;pointer-events:none;background:#142c3ce8;padding:5px;border-radius:4px}canvas{width:100%;height:100%;display:block}footer{padding:8px 18px;color:#afc3d0}#error{color:#ffacac}@media(max-width:760px){main{grid-template-columns:repeat(2,minmax(0,1fr))}article{height:300px}}
+*{box-sizing:border-box}body{margin:0;background:#101c27;color:#e6f0f6;font:14px system-ui}header{padding:14px 18px;display:flex;gap:12px;align-items:center;flex-wrap:wrap}button,select{font:inherit;color:inherit;background:#254152;border:1px solid #547080;padding:8px;border-radius:5px}input{accent-color:#5ce3bb}main{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;padding:8px}article{height:340px;position:relative;border:1px solid #345263;background:#172b38;border-radius:8px;overflow:hidden}h2{position:absolute;top:9px;left:12px;margin:0;font-size:15px;pointer-events:none;background:#142c3ce8;padding:2px 5px;border-radius:4px}.measure{position:absolute;bottom:8px;left:12px;right:8px;font:12px ui-monospace,monospace;color:#c3e3e9;pointer-events:none;background:#142c3ce8;padding:5px;border-radius:4px}canvas{width:100%;height:100%;display:block}footer{padding:8px 18px;color:#afc3d0}#error{color:#ffacac}@media(max-width:760px){main{grid-template-columns:repeat(2,minmax(0,1fr))}article{height:300px}}
 </style>
 <header><b>Профили хвата · реальная модель</b>
 <label>Хват <select id="hand"><option value="R">Правый</option><option value="L">Левый</option></select></label>
 <label>Камера <select id="view"><option value="front">Спереди</option><option value="side">Сбоку</option><option value="top">Сверху</option><option value="threeQuarter">3/4</option><option value="gloves">Кисти крупно</option></select></label>
 <label>Вбрасывание <select id="draw"><option value="forehand">Удобная сторона</option><option value="backhand">Неудобная сторона</option></select></label>
+<label><input id="puck" type="checkbox" checked> Игровой хват с шайбой</label>
 <label><input id="moving" type="checkbox"> Катание</label>
 <button id="pause">Продолжить</button><label>Цикл <input id="time" type="range" min="0" max="4" step=".01" value="0"></label>
+<label>Фаза <select id="phase"><option value="0">Начало</option><option value="1.1">Исходная</option><option value="1.5">Подготовка</option><option value="1.6">Выпуск</option><option value="1.82">Сопровождение</option><option value="2.7">Возврат</option></select></label>
 <label><input id="axes" type="checkbox"> Оси перчаток</label><span id="error"></span></header>
 <main></main>
 <footer>Все десять поз показаны одновременно. Хват и расстояния измеряются после IK, сглаживания и коррекции пересечений. Зазор — расстояние от локальной точки захвата ладони до древка, не до поверхности пальцев. Оси: красная — вдоль пальцев, зелёная — ось нормали ладони, синяя — поперёк ладони. У пальцев и большого пальца по два звена. Их подстройка по поверхности ограничена достижимостью; «потерян контакт» не означает намеренное отпускание.</footer>
@@ -47,10 +49,11 @@ function reset() {
     c.figure = new PlayerFigure(template,{...kit,hand:hand.value}); c.scene.add(c.figure.root);
     for(const sd of ['L','R']) {const a=new T.AxesHelper(.21);a.visible=false;c.figure.gloveGrp[sd].add(a);c.axes.push(a);}
   }
-  time=0;
+  time=0;slider.value=0;document.querySelector('#phase').value='0';
 }
 function pose(c,t) {
-  c.figure.skate(...gripScenario(c.mode,hand.value,t,document.querySelector('#moving').checked,document.querySelector('#draw').value));
+  const args=gripScenario(c.mode,hand.value,t,document.querySelector('#moving').checked,document.querySelector('#draw').value,document.querySelector('#puck').checked);
+  c.figure.skate(...args);
   c.figure.root.updateMatrixWorld(true);
 }
 function render() {
@@ -71,16 +74,19 @@ function render() {
   }
 }
 function seek(t) {
-  time=t;
+  time=t;slider.value=t;
+  const phase=document.querySelector('#phase');phase.value=String(t);
   cards.forEach(c=>c.figure.resetMotion());
   for(const step of replayPoseSteps(null,t/4,4).times)cards.forEach(c=>pose(c,step*4));
   render();
 }
 reset();render();
+document.querySelector('#puck').onchange=()=>seek(time);
 document.querySelector('#moving').onchange=()=>seek(time);
 document.querySelector('#draw').onchange=()=>seek(time);
 hand.onchange=()=>{reset();render();};view.onchange=()=>render();document.querySelector('#axes').onchange=()=>render();
 document.querySelector('#pause').onclick=()=>{paused=!paused;document.querySelector('#pause').textContent=paused?'Продолжить':'Пауза';};
+document.querySelector('#phase').onchange=e=>{paused=true;document.querySelector('#pause').textContent='Продолжить';seek(+e.target.value);};
 slider.oninput=()=>{paused=true;document.querySelector('#pause').textContent='Продолжить';seek(+slider.value);};
 window.addEventListener('error',e=>{errors.push(e.message);document.querySelector('#error').textContent=e.message;});
 function draw(now){requestAnimationFrame(draw);const dt=Math.min(.05,(now-last)/1000);last=now;if(manual||paused)return;const next=(time+dt)%4;if(next<time)cards.forEach(c=>c.figure.resetMotion());time=next;slider.value=time;render();}requestAnimationFrame(draw);

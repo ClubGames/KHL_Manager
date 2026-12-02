@@ -111,18 +111,20 @@ export function gloveDigits(side: 'L' | 'R', thumb: boolean, group: T.Group, con
       const l1 = digit.base.distanceTo(digit.restElbow), l2 = digit.restElbow.distanceTo(digit.restTip);
       const delta = target.clone().sub(digit.base), distance = delta.length();
       if (distance >= l1 + l2 - .001 || distance <= Math.abs(l1 - l2) + .001) continue;
-      const blend = T.MathUtils.smoothstep(closure, .7, .97) * (1 - T.MathUtils.smoothstep(adjustment, .018, .025));
+      // Relaxed/sliding profiles (.94) must still fit around the shaft;
+      // closure controls curl pressure, not permission for the fingers to float.
+      const blend = T.MathUtils.smoothstep(closure, .7, .94) * (1 - T.MathUtils.smoothstep(adjustment, .018, .025));
       target.lerpVectors(digit.restTip, target, blend);
       digit.tip.copy(target); digit.touching = blend > .99;
     }
     // Small local contact corrections have their own bounded follow. They must
     // not snap when a ray starts/stops hitting at the edge of the workspace.
-    // 20 ms follows fast passing wrists without the old visible pad lag; the
+    // 15 ms keeps moving pads within the 6 mm surface-contact envelope; the
     // same 0.45 m/s cap still bounds each fixed-length fingertip correction.
     for (const digit of digits) {
       if (dt < 0) digit.filteredTip.copy(digit.tip);
       else if (dt > 0) {
-        const delta = digit.tip.clone().sub(digit.filteredTip).multiplyScalar(1 - Math.exp(-dt / .02));
+        const delta = digit.tip.clone().sub(digit.filteredTip).multiplyScalar(1 - Math.exp(-dt / .015));
         if (delta.length() > .45 * dt) delta.setLength(.45 * dt);
         digit.filteredTip.add(delta);
       }
