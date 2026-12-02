@@ -1,3 +1,4 @@
+import { practiceLineup } from './chemistry';
 import type { CoachContract, CoachProfile, CoachRole, Coach, GameState, Player, Team, TeamFocus, TeamIntervention, TeamManagement } from '../types';
 import { COACH_PROFILES, defaultCoachMarket, defaultStaff } from './coachData';
 import { getOfficialClubPalette, OFFICIAL_KHL_PALETTES } from './clubColors';
@@ -10,6 +11,8 @@ export const TEAM_FOCUS: Record<TeamFocus, { label: string; description: string;
   attack: { label: 'Атака', description: 'После 3 дней: +3 атака, −1 оборона. Нагрузка −1/день.', attack: 3, defense: -1, special: 0, recovery: 1 },
   defense: { label: 'Оборона', description: 'После 3 дней: +3 оборона, −1 атака. Нагрузка −2/день.', attack: -1, defense: 3, special: 0, recovery: 2 },
   special: { label: 'Спецбригады', description: 'После 3 дней: +7% к качеству большинства и защите меньшинства; −1 атака. Нагрузка −2/день.', attack: -1, defense: 0, special: 0.07, recovery: 2 },
+  chemistry: { label: 'Сыгранность', description: 'Тренировка текущих троек и пар: +1 совместная сессия/день (до 12). Нагрузка не снижается; профильного бонуса нет.', attack: 0, defense: 0, special: 0, recovery: 0 },
+  skills: { label: 'Навыки U23', description: '+1,5 XP здоровым игрокам U23 за день к индивидуальной программе. Навыки растут на недельном шаге; нагрузка не снижается.', attack: 0, defense: 0, special: 0, recovery: 0 },
   recovery: { label: 'Восстановление', description: 'Нагрузка −9/день, дополнительный отдых вратарям. После 3 дней: −2 атака, −1 оборона.', attack: -2, defense: -1, special: 0, recovery: 9 },
 };
 export const INTERVENTIONS: Record<TeamIntervention, { label: string; description: string; cost: number }> = {
@@ -84,7 +87,24 @@ export function ensureTeamManagement(t: Team): TeamManagement {
   return t.management;
 }
 export function ensureCoachingState(s: GameState) {
-  Object.values(s.teams).forEach(ensureTeamManagement);
+  Object.values(s.teams).forEach(t => {
+    ensureTeamManagement(t);
+    const week = t.weeklyTraining;
+    if (week && (!Array.isArray(week.days) || week.days.length !== 7 || week.days.some(f => !Object.prototype.hasOwnProperty.call(TEAM_FOCUS, f)) || !Number.isInteger(week.cursor) || week.cursor < 0 || week.cursor > 6)) delete t.weeklyTraining;
+    if (t.chemPractice) t.chemPractice = Object.fromEntries(Object.entries(t.chemPractice).filter(([key, value]) => key.length < 300 && Number.isFinite(value) && value > 0).slice(0, 24).map(([key, value]) => [key, Math.min(12, value)]));
+    if (t.decisionLog) {
+      const history = Array.isArray(t.decisionLog) ? t.decisionLog : [];
+      t.decisionLog = history.filter(d => d && typeof d.season === 'string' && typeof d.label === 'string'
+        && !!d.tactics && ['balanced', 'aggressive', 'trap'].includes(d.tactics.forecheck)
+        && ['balanced', 'shoot', 'cycle'].includes(d.tactics.style)
+        && Object.prototype.hasOwnProperty.call(TEAM_FOCUS, d.focus)
+        && (!d.trainingWeek || (Array.isArray(d.trainingWeek) && d.trainingWeek.length === 7
+          && d.trainingWeek.every(f => Object.prototype.hasOwnProperty.call(TEAM_FOCUS, f))))
+        && Number.isFinite(d.day) && Array.isArray(d.playedIds) && d.playedIds.every(Number.isFinite)
+        && Array.isArray(d.units) && d.units.every(u => Array.isArray(u) && u.every(id => typeof id === 'string'))
+      ).slice(-12);
+    }
+  });
   const identity = (c: Coach) => c.name.toLowerCase().replace(/ё/g, 'е').trim();
   const staff = Object.values(s.teams).flatMap((t) => t.coaches ?? []);
   const occupied = new Set(staff.map(identity));
@@ -220,6 +240,7 @@ export function fireCoach(s: GameState, role: CoachRole): string | null {
 export function changeTeamFocus(s: GameState, focus: TeamFocus): string | null {
   if (!Object.prototype.hasOwnProperty.call(TEAM_FOCUS, focus)) return 'Неизвестный план подготовки.';
   const m = ensureTeamManagement(s.teams[s.userTeamId]);
+  delete s.teams[s.userTeamId].weeklyTraining;
   if (m.focus === focus) return null;
   m.focus = focus; m.focusDays = 0;
   m.lastAction = `Новый план: ${TEAM_FOCUS[focus].label}. Полный эффект через 3 календарных дня.`;
@@ -244,7 +265,8 @@ export function interveneTeam(s: GameState, action: TeamIntervention): string | 
 
 /** Called once on each calendar advance (not on UI renders or partial live-match commits). */
 export function stepTeamManagement(s: GameState, calendarDays: number) {
-  const days = Math.max(1, calendarDays);
+  const days = Number.isFinite(calendarDays) ? Math.max(0, Math.floor(calendarDays)) : 0;
+  if (!days) return;
   for (const t of Object.values(s.teams)) {
     const m = ensureTeamManagement(t);
     // AI uses the same focus system, but never receives free interventions or hires.
@@ -253,17 +275,35 @@ export function stepTeamManagement(s: GameState, calendarDays: number) {
       const next: TeamFocus = m.load > 65 ? 'recovery' : form.played >= 5 && form.gf < form.played * 2 ? 'attack' : form.ga > form.played * 3 && form.played >= 5 ? 'defense' : 'balanced';
       if (next !== m.focus) { m.focus = next; m.focusDays = 0; }
     }
-    m.focusDays = Math.min(30, m.focusDays + days);
-    m.load = Math.max(0, m.load - TEAM_FOCUS[m.focus].recovery * days);
+    const report = { sessions: days, loadBefore: m.load, loadAfter: m.load, chemistrySessions: 0, youthXp: 0 };
+    const week = t.weeklyTraining;
+    const scheduled = week && week.days.length === 7 && week.days.every(f => Object.prototype.hasOwnProperty.call(TEAM_FOCUS, f)) && Number.isInteger(week.cursor) && week.cursor >= 0 && week.cursor < 7;
+    if (week && !scheduled) delete t.weeklyTraining;
+    for (let day = 0; day < days; day++) {
+      if (scheduled) {
+        const next = week.days[week.cursor];
+        if (next !== m.focus) { m.focus = next; m.focusDays = 0; }
+        week.cursor = (week.cursor + 1) % 7;
+      }
+      m.focusDays = Math.min(30, m.focusDays + 1);
+      m.load = Math.max(0, m.load - TEAM_FOCUS[m.focus].recovery);
+      if (m.focus === 'chemistry') { practiceLineup(t, s.players); report.chemistrySessions++; }
+      if (m.focus === 'skills') for (const id of t.players) {
+        const p = s.players[id];
+        if (!p || p.age > 23 || p.injury) continue;
+        p.trainingXp = Math.max(0, p.trainingXp ?? 0) + 1.5; report.youthXp += 1.5;
+      }
+      if (m.focus === 'recovery') for (const id of t.players) {
+        const p = s.players[id]; if (p?.position === 'G') p.fatigue = Math.max(0, (p.fatigue ?? 0) - 2);
+      }
+    }
+    report.loadAfter = m.load; t.trainingReport = report;
     m.familiarity = Math.min(100, m.familiarity + 3 * days);
     m.meetingCooldown = Math.max(0, m.meetingCooldown - days);
     m.disciplineDays = Math.max(0, m.disciplineDays - days);
     for (const role of ['head', 'assistant'] as const) m.staffCooldown[role] = Math.max(0, m.staffCooldown[role] - days);
     // Salaries are staff expenses outside the player salary cap; never charge for UI access.
     t.budget -= Math.round(t.coaches!.reduce((sum, c) => sum + c.salary, 0) / 365 * days);
-    if (m.focus === 'recovery') for (const id of t.players) {
-      const p = s.players[id]; if (p?.position === 'G') p.fatigue = Math.max(0, (p.fatigue ?? 0) - 2 * days);
-    }
   }
 }
 export function recordCoachingResult(t: Team, won: boolean) {

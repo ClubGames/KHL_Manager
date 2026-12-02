@@ -38,7 +38,7 @@ export interface Coach {
   acting?: boolean; // Interim head, including an assistant promoted in the career.
   actingFromAssistant?: boolean;
 }
-export type TeamFocus = 'balanced' | 'attack' | 'defense' | 'special' | 'recovery';
+export type TeamFocus = 'balanced' | 'attack' | 'defense' | 'special' | 'recovery' | 'chemistry' | 'skills';
 export type TeamIntervention = 'support' | 'demand' | 'bonding';
 export interface TeamManagement {
   staffVersion?: number; // v2 preserves intentional vacancies and interim appointments.
@@ -60,6 +60,18 @@ export interface TeamTactics {
   pullGoalie: PullGoaliePolicy;
   /** a tired starting goalie sits the game out and the fresh backup starts (undefined = on) */
   autoGoalie?: boolean;
+}
+
+/** Explicit observation checkpoint, not a claim of a causal tactical effect. */
+export interface SeasonDecision {
+  season: string;
+  day: number;
+  label: string;
+  playedIds: number[];
+  tactics: TeamTactics;
+  focus: TeamFocus;
+  units: string[][];
+  trainingWeek?: TeamFocus[];
 }
 
 export interface Skills {
@@ -287,6 +299,12 @@ export interface Team {
   tactics?: TeamTactics;
   /** games played together by forward trios and D pairs */
   chemGP?: Record<string, number>;
+  /** Practice familiarity, separate from actual games together. */
+  chemPractice?: Record<string, number>;
+  /** Repeating seven-calendar-day plan; absent keeps manual focus. */
+  weeklyTraining?: { days: TeamFocus[]; cursor: number };
+  trainingReport?: { sessions: number; loadBefore: number; loadAfter: number; chemistrySessions: number; youthXp: number };
+  decisionLog?: SeasonDecision[];
   /** consecutive away matches played */
   roadStreak?: number;
   /** club infrastructure & staff levels (1..5) */

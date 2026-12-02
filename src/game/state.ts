@@ -1,6 +1,8 @@
+import { checkpointDecision, prepareForOpponent } from './seasonAssistant';
+import { setTrainingWeek } from './weeklyTraining';
 import { isApp, saveFile } from '../platform';
 import { creditGame, ensureSeasonSplits } from './careerStats';
-import { adoptRosterCoachMarket, changeTeamFocus, ensureCoachingState, fireCoach, hireCoach, interveneTeam, recordCoachingResult, stepTeamManagement } from './coaching';
+import { adoptRosterCoachMarket, changeTeamFocus, ensureCoachingState, fireCoach, hireCoach, interveneTeam, recordCoachingResult, stepTeamManagement, TEAM_FOCUS } from './coaching';
 import type { Coach, CoachPitch, PlayerPitch, TeamFocus, TeamIntervention } from '../types';
 import { useSyncExternalStore } from 'react';
 import type { Award, FacilityKey, Game, GameResult, GameState, Lineup, NewsItem, NewsType, Series, Team, TeamTactics, YouthTrainingPlan } from '../types';
@@ -764,7 +766,19 @@ export function offerCoachContract(id: string, role: import('../types').CoachRol
   return out;
 }
 export const fireUserCoach = (role: import('../types').CoachRole) => coachingAction((s) => fireCoach(s, role));
-export const setUserTeamFocus = (focus: TeamFocus) => coachingAction((s) => changeTeamFocus(s, focus));
+export const setUserTeamFocus = (focus: TeamFocus) => coachingAction((s) => {
+  const previous = s.teams[s.userTeamId].management?.focus;
+  const error = changeTeamFocus(s, focus);
+  if (!error && previous !== focus) checkpointDecision(s, `Ручной план подготовки: ${TEAM_FOCUS[focus].label}`);
+  return error;
+});
+export const setUserTrainingWeek = (days: TeamFocus[] | null) => coachingAction(s => {
+  const error = setTrainingWeek(s, days);
+  if (!error) checkpointDecision(s, days ? 'Новая тренировочная неделя' : 'Возврат к ручной подготовке');
+  return error;
+});
+export const prepareUserOpponent = (game: number, plan: import('./hockeyIQ').CoachPlanId) => coachingAction(s => prepareForOpponent(s, game, plan));
+export const markUserDecision = () => coachingAction(s => { checkpointDecision(s, 'Контрольная точка состава и тактики'); const m = s.teams[s.userTeamId].management; if (m) m.lastAction = 'Состав и тактика отмечены для последующего сравнения.'; return null; });
 export const holdTeamMeeting = (action: TeamIntervention) => coachingAction((s) => interveneTeam(s, action));
 
 /* ---------------- youth training ---------------- */
@@ -1297,7 +1311,7 @@ function postDay(state: GameState) {
   }
 
   // Weekly U23 training progression
-  if (state.phase === 'season' && state.day > 0 && state.day % 7 === 0) {
+  if ((state.phase === 'season' || state.phase === 'playoffs') && state.day > 0 && state.day % 7 === 0) {
     stepYouthTrainingWeek(state, (pl, _fromOvr, toOvr, skillLabel, planLabel) => {
       addNews(
         state,

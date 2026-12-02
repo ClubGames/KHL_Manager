@@ -1,4 +1,5 @@
-import { COACH_PLANS, fatigueExecution, roleDecisions, supportRoleCost, type CoachPlanId } from './hockeyIQ';
+import { unitUnderstanding } from './chemistry';
+import { COACH_PLANS, trainingReadiness, fatigueExecution, roleDecisions, supportRoleCost, type CoachPlanId } from './hockeyIQ';
 import { archetypeOf, starOf, type Archetype } from './playStyle';
 import type { GameEvent, Lineup, Player, ShotZone, Strength, Team } from '../types';
 import type { FoulMove, Key, LiveFrame, ReplayClip, Track } from './rinkPlayback';
@@ -636,6 +637,11 @@ export class PlayRink {
     this.rand = rng(opts.seed ?? Math.floor(Math.random() * 2 ** 31));
     this.goalieIds = opts.goalies ?? [opts.lineups[0].starterG, opts.lineups[1].starterG];
     for (const s of [0, 1] as Side[]) {
+      const tactics = this.teams[s].tactics;
+      if (tactics) {
+        this.forecheck[s] = tactics.forecheck === 'aggressive' ? 1 : tactics.forecheck === 'trap' ? -1 : 0;
+        this.attackStyle[s] = tactics.style;
+      }
       const Lu = opts.lineups[s];
       const ids = [...Lu.F.flat(), ...Lu.D.flat(), Lu.u20F, Lu.u20D, ...Lu.pp1, ...Lu.pp2, ...Lu.pk1, ...Lu.pk2];
       for (const id of ids) if (this.validSkater(id)) this.agent(id, s);
@@ -969,7 +975,7 @@ export class PlayRink {
       bal: sk(p, 'checking') * 0.5 + skate * 0.3 + sk(p, 'endurance', 70) * 0.2,
       fo: sk(p, 'puckControl', 62) * 0.45 + sk(p, 'checking') * 0.3 + sk(p, 'passing') * 0.25,
       endur: sk(p, 'endurance', 70), ovr: p?.overall ?? 70, rebound: sk(p, 'reboundControl', 70), arch: archetypeOf(p), star: starOf(p),
-      energy: 1, on: 'bench', leaving: false, boxUntil: 0, stun: 0, fall: 0, act: null, cool: 0, ownAt: -9, fallK: 'back', fallS: 1, fallAt: -9,
+      energy: goalie ? 1 : this.energyCeiling(side), on: 'bench', leaving: false, boxUntil: 0, stun: 0, fall: 0, act: null, cool: 0, ownAt: -9, fallK: 'back', fallS: 1, fallAt: -9,
       manual: false, wx: 0, wy: 0, sprint: false, tx: this.bench[side].x, ty: this.bench[side].y, urg: 0.6, back: false,
       decideAt: 0, carryT: null, lastPuck: -9, spot: -1, rolled: -1, oneTimer: false, dekeBeat: -9, dekeF: 1.6, dekeR: 6, stagger: 0,
     };
@@ -1387,7 +1393,7 @@ export class PlayRink {
       if (!a.goalie && Math.hypot(a.tx - a.x, a.ty - a.y) < 0.4 && Math.hypot(a.vx, a.vy) < 0.6) a.fa += angDiff(a.fa, -Math.PI / 2 * Math.sign(MID - this.bench[a.side].y || 1)) * 0.08;
     }
     this.collide();
-    for (const a of this.agents.values()) if (!a.goalie && a.on !== 'box') a.energy = Math.min(1, a.energy + STEP / 55);
+    for (const a of this.agents.values()) if (!a.goalie && a.on !== 'box') a.energy = Math.min(this.energyCeiling(a.side), a.energy + STEP / 55);
     if (this.tau < to.until) return;
     this.toInfo = null;
     this.setupFaceoff(to.dot, to.icingSide, true);
@@ -1796,7 +1802,7 @@ export class PlayRink {
       if (a.on === 'ice') {
         const sp = Math.hypot(a.vx, a.vy) / a.max;
         a.energy = Math.max(0, a.energy - STEP / 52 * (0.5 + 0.5 * sp) * (a.sprint ? 1.8 : 1) * (1.25 - a.endur / 200));
-      } else a.energy = Math.min(1, a.energy + STEP / 28);
+      } else a.energy = Math.min(this.energyCeiling(a.side), a.energy + STEP / 28);
     }
   }
   /** Late in the game the AI bench pulls its goalie when one or two goals down (only with the puck up ice). */
@@ -2981,6 +2987,15 @@ export class PlayRink {
     return this.skaters((1 - a.side) as Side, false).every(o => segDist(o, a, t) > w);
   }
   private passLaneOk(a: Sk, m: Sk) { return this.skaters((1 - a.side) as Side, false).every(o => segDist(o, a, m) > 0.9) && dist(a, m) > 2.5 && dist(a, m) < 36; }
+  private energyCeiling(side: Side): number {
+    return trainingReadiness(this.teams[side].management?.load);
+  }
+  private understanding(a: Sk, m: Sk): number {
+    if (a.side !== m.side || a.kindD !== m.kindD) return 0;
+    const ids = this.skaters(a.side, false).filter(p => p.kindD === a.kindD).map(p => p.id);
+    const t = this.teams[a.side];
+    return unitUnderstanding(ids, t.chemGP, t.chemPractice);
+  }
   private bestPass(a: Sk): { m: Sk; v: number } | null {
     const s = a.side, opps = this.skaters((1 - s) as Side, false);
     let best: { m: Sk; v: number } | null = null;
@@ -2993,7 +3008,7 @@ export class PlayRink {
       const open = Math.min(6, ...opps.map(o => dist(o, m)));
       const lane = Math.min(4, ...opps.map(o => segDist(o, a, m)));
       if (lane < 0.9) continue;
-      const v = this.value(s, ml) + open * 0.05 + lane * 0.06 - d / 70;
+      const v = this.value(s, ml) + open * 0.05 + lane * 0.06 - d / 70 + this.understanding(a, m) * (.04 + (a.arch === 'dangler' && m.arch === 'sniper' ? .035 : 0));
       if (!best || v > best.v) best = { m, v };
     }
     return best;
@@ -3594,7 +3609,7 @@ export class PlayRink {
       const c = inside({ x: tx, y: ty }, 1.2); tx = c.x; ty = c.y;
       t = flight(Math.hypot(tx - p.x, ty - p.y));
     }
-    const err = this.gauss() * fatigueExecution(a.energy).passError * (0.075 - a.pass / 1800) / Math.sqrt(k);
+    const err = this.gauss() * (1 - .1 * this.understanding(a, m)) * fatigueExecution(a.energy).passError * (0.075 - a.pass / 1800) / Math.sqrt(k);
     const ang = Math.atan2(ty - p.y, tx - p.x) + err, dd = Math.hypot(tx - p.x, ty - p.y);
     tx = p.x + Math.cos(ang) * dd; ty = p.y + Math.sin(ang) * dd;
     p.carrier = null; p.dead = false; p.leg++; p.shot = null; p.saucer = saucer;

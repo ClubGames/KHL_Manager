@@ -12,6 +12,7 @@ export function buildSimTeam(state: GameState, tid: string, lineup: Lineup): Sim
     name: T.name,
     tactics: getTeamTactics(T),
     chemGP: T.chemGP,
+    chemPractice: T.chemPractice,
     leadershipBonus: teamLeadershipBonus(T, state.players),
     coaching: coachingEffects(T, state.players),
     roadStreak: T.roadStreak ?? 0,
