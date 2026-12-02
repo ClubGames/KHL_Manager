@@ -1442,13 +1442,21 @@ export class PlayerFigure {
     const carryLean = this.armClearance
       ? this.carryMotion.scalar('lean', carryTarget, carryDt, 4) * carryBlend * (1 - faceoff)
       : 0;
+    // A hockey-ready stance exists WITHOUT a puck target as well. An upright
+    // idle torso made the lower arm reach from chest height and collapsed the
+    // grip. Lower hips and bring the shoulder girdle over the working hands.
+    const readyTarget = (1 - smooth(clamp01(amp / .3))) * (1 - carryK) * (1 - gOne)
+      * (1 - Math.max(chk, poke, blk, ot, pin, lift, shove, prot, brd, swp, call, vis, hus, rch))
+      * (1 - faceoff) * carryBlend * (noStick ? 0 : 1);
+    const ready = this.armClearance ? this.carryMotion.scalar('ready', readyTarget, carryDt, 2)
+      * plain * (1 - walk) * (1 - faceoff) : 0;
     // Deeper knee bend on a hard stride, a little bob with every push.
     const crouch = lerp(.1 + .07 * amp + .012 * amp * Math.cos(phase * 2), .02, cheer) * (1 - walk) + walk * walkCrouch(phase) + Math.abs(bank) * .08 + Math.abs(deke) * .06 + chk * .1 + poke * .07
       + toe * .08 + btw * .16 + spin * .12 + hip * .14 - pin * .04 + lift * .05 - stag * .03 + rch * .14 + down * .22 * (1 - lay) - lay * .06 + kneel * .42
       + ot * .06 + vis * .08 + hus * .04 + Math.abs(hdl) * .05 + shove * .05 + prot * .1 + brd * .2 + swp * .12 + cStick * .2 + fgt * .06 - kick * .04
       - fHead * .05 + fTrip * .14 + fKnee * .05 + fHook * .05 + fCross * .04 + fBoard * .06 - fRough * .03
       + gBurst * .08 + gStop * .2 + gBack * .12 + Math.abs(gShuf) * .07 + (sty ? sty.low * .04 * (1 - walk) : 0)
-      + pDir * .08 + tight * .05 + jw * .1 + handIce * .26 + faceoff * .18 + carryLean * .03
+      + pDir * .08 + tight * .05 + jw * .1 + handIce * .26 + faceoff * .18 + carryLean * .03 + ready * .07
       - stl * idl * .05 + idl * .012 * breath + fid * .02 * Math.max(0, Math.sin(it * .37 + sd * 9));
     // Shot profile: load (stick back, shoulders closed), whip through the puck, follow through.
     const s = shot === undefined ? -9 : shot;
@@ -1467,7 +1475,7 @@ export class PlayerFigure {
     // Keep the lower shoulder in both arms' working range. Full closed-chest
     // windup shared by wrist/snap/slap retracted it until a two-hand grip became
     // unreachable. Slap still has the overhead backswing; hips load separately.
-    const twist = ((back ? .45 : kind === 'wrist' ? .4 : kind === 'slap' ? .15 : kind === 'snap' ? .25 : -.55) * load + (back ? -.4 : .4) * follow) * size + deke * .5 + chk * .5 - poke * .3 + (carryLean * CARRY_TWIST + faceoff * .4) * (1 - walk)
+    const twist = ((back ? .45 : kind === 'wrist' ? .4 : kind === 'slap' ? .15 : kind === 'snap' ? .25 : -.55) * load + (back ? -.4 : .4) * follow) * size + deke * .5 + chk * .5 - poke * .3 + (carryLean * CARRY_TWIST + faceoff * .4 + ready * .14) * (1 - walk)
       + toe * .3 + (mv === 'between' ? Math.sin(2 * Math.PI * mu) * .35 : 0) + hip * .9 + pin * .35 + wob * .3 - rch * .45
       - ot * .4 + hdl * .22 * m - prot * .55 * (1 - pDir) - pDir * tSgn * .75 * tLat + brd * .25 + cBow * .5 - tight * tSgn * .2 * tNear
       // the free arm's shoulder driven into the man (head, elbow, punches), the stick swung across (slash, trip)
@@ -1485,7 +1493,7 @@ export class PlayerFigure {
       // standing about: breathing; for the anthem upright
       + idl * .018 * breath - stl * idl * .1
       // both hands on the stick, the blade on the ice: over it (the bottom hand gets down the shaft)
-      + .2 * plain * (1 - walk) * (noStick ? 0 : 1) + faceoff * .65;
+      + .2 * plain * (1 - walk) * (noStick ? 0 : 1) + faceoff * .65 + ready * .16;
     // Shoulders counter-rotate the stride a little (real skaters swing the upper body against the legs).
     const swing = .07 * lerp(amp, 1.2, walk) * Math.sin(phase) * (1 - load) * (1 - follow) * (1 - cheer) * (1 + 1.6 * hus) * (1 - blk);
     // a stop: the hips (and the legs with them) turned across the way he slides, the shoulders kept square to it
@@ -1495,7 +1503,7 @@ export class PlayerFigure {
       + fid * .09 * Math.sin(it * .55 + sd * 6.28 + 1.1) + lk * idl * .08;
     if (hipTurn !== 0) this.turn('Hips', _t1.setFromAxisAngle(Y, hipTurn));
     this.turn('Abdomen', _q2.setFromAxisAngle(Y, -gSS * gStop * .7).multiply(_t1.setFromAxisAngle(Z, -bank * .45 - (opts.deke ?? 0) * .25 - hip * .35 * m + wob * .2 - Math.sign(jx) * handIce * .42)).multiply(_t2.setFromAxisAngle(X, lean * .55)));
-    this.turn('Torso', _t1.setFromAxisAngle(Y, (twist * .6 + swing) * m).multiply(_t2.setFromAxisAngle(X, lean * .3)).multiply(_q.setFromAxisAngle(Z, -bank * .35 - Math.sign(jx) * handIce * .3 + (carryLean * CARRY_BEND + faceoff * .3) * m * (1 - walk))));
+    this.turn('Torso', _t1.setFromAxisAngle(Y, (twist * .6 + swing) * m).multiply(_t2.setFromAxisAngle(X, lean * .3)).multiply(_q.setFromAxisAngle(Z, -bank * .35 - Math.sign(jx) * handIce * .3 + (carryLean * CARRY_BEND + faceoff * .3 + ready * .25) * m * (1 - walk))));
     this.turn('Chest', _t1.setFromAxisAngle(Y, (twist * .4 + swing * .6) * m + lk * .22).multiply(_t2.setFromAxisAngle(X, lean * .25)));
     // the head stays on the play: it turns back against the shoulders (and sells a deke the other way)
     this.turn('Neck', _t1.setFromAxisAngle(X, -lean * .8 + slump * .72 - lay * .75 - stl * idl * .1 - fF * .6 + fB * .55 - hitUp * .6).multiply(_t2.setFromAxisAngle(Z, bank * .5 + fS * fSide * .35 + hitTurn * .25)).multiply(_q.setFromAxisAngle(Y, -twist * .55 * m - deke * .4 * m + lk * .6 - hitTurn * .6)));
@@ -1562,7 +1570,7 @@ export class PlayerFigure {
     const knee = fKnee > 0 ? vec(-1, .1, .7) : vec(-.25, -.1, 1);
     this.legs(feet, [vec(.25, -.1, 1), knee], yaw);
     // Stick (right-shot frame): blade on the ice at the forehand side, ≈1 m ahead, 0.55 m right.
-    let carry = vec(-.52 + .07 * Math.sin(phase) * amp + deke * .55, .0, .98), carryTop = vec(.1 + deke * .2, 1.02 - crouch, .3);
+    let carry = vec(-.52 + .07 * Math.sin(phase) * amp + deke * .55, .0, .98), carryTop = vec(.1 + deke * .2, 1.02 - crouch, .3 + ready * .06);
     // his own style of carrying it: a dangler far out in front and wide, the blade flat; a power forward in close with
     // the blade riding a little off the ice; a stay-at-home defenceman the long stick out in the lane
     if (sty && plain > 0) {
@@ -1809,6 +1817,10 @@ export class PlayerFigure {
         handling: Math.max(Math.abs(hdl), toe, btw), protection: prot, receiving, poke: Math.max(poke, rch), oneHanded: freeW }) : STICK_GRIPS.carry;
       this.fitClock = opts.now; this.fitEase = shot !== undefined ? .02 : mv ? .03 : .09;
       this.fitClose = mv ? 0 : shot !== undefined ? 1 : carryK; this.fitKnob = shot !== undefined ? .14 : .08;
+      // Only the quiet ready stance gets a wider, firmer working grip. Do not
+      // widen inherited shot/handling profiles or alter the fitting limits.
+      if (ready > 0) this.gripProfile = { ...this.gripProfile,
+        gap: lerp(this.gripProfile.gap, .34, ready), guidance: lerp(this.gripProfile.guidance, .75, ready) };
       this.fitGap = this.gripProfile.gap;
       top = top.clone().add(new T.Vector3(...this.gripProfile.topOffset));
       this.grip(heel, top, new T.Vector3(...this.gripProfile.topPole), new T.Vector3(...this.gripProfile.lowPole));
@@ -1896,7 +1908,7 @@ export class PlayerFigure {
       && (shot === undefined || (kind === 'wrist' && shot < 0)) && !opts.move && !opts.stance;
     const closedGrip = this.gripProfile.lowerWrap > .7
       && this.handRelease.L < .01 && this.handRelease.R < .01;
-    if (this.armClearance) this.presentArms(opts.now, tracking, faceoff, shot !== undefined && !opts.move && !opts.stance, closedGrip);
+    if (this.armClearance) this.presentArms(opts.now, tracking, faceoff, shot !== undefined && !opts.move && !opts.stance, closedGrip, ready);
     else this.armMotion.reset();
     if (fp && fgt > 0) this.fightArms(fp, fgt, crouch, now);
     this.updateGloves(opts.now);
@@ -1905,7 +1917,7 @@ export class PlayerFigure {
 
   /** Pose builders produce targets. A single temporal pass owns the displayed arms and
    * rigid stick; collision-search branches must never be written straight to the skin. */
-  private presentArms(now?: number, tracking = false, planted = 0, coupled = false, closed = false) {
+  private presentArms(now?: number, tracking = false, planted = 0, coupled = false, closed = false, ready = 0) {
     this.root.updateWorldMatrix(true, true);
     const inv = this.root.getWorldQuaternion(new T.Quaternion()).invert();
     const topSd = this.topSd, lowSd = this.lowSd;
@@ -2054,9 +2066,10 @@ export class PlayerFigure {
       const armData = (sd: 'L' | 'R'): GripArm => {
         const shoulder = P('UpperArm' + sd), wrist = P('Hand' + sd), elbow = P('LowerArm' + sd);
         const a = shoulder.distanceTo(elbow), b = elbow.distanceTo(wrist);
-        // The coupled solve must not fold the elbow below 45 degrees merely
-        // to preserve contact. Bone lengths and the reach envelope stay fixed.
-        return { shoulder, wrist, offset: palm(sd).sub(wrist), min: Math.sqrt(a * a + b * b - 2 * a * b * Math.SQRT1_2) + .002, max: (a + b) * .995, a, b, elbow,
+        // Do not fold the elbow onto the shoulder merely to preserve contact.
+        // Quiet ready also keeps ~30° flexion instead of locking the lower arm
+        // at its reach limit. Ease back to full reach for skating/actions.
+        return { shoulder, wrist, offset: palm(sd).sub(wrist), min: Math.sqrt(a * a + b * b - 2 * a * b * Math.SQRT1_2) + .002, max: (a + b) * lerp(.995, .965, ready), a, b, elbow,
           orientation: inv.clone().multiply(this.bones['Hand' + sd].getWorldQuaternion(new T.Quaternion())),
           axis: Z.clone().applyQuaternion(inv.clone().multiply(this.gloveGrp[sd]!.getWorldQuaternion(new T.Quaternion()))) };
       };

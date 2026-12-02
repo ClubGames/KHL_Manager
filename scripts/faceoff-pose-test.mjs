@@ -51,9 +51,14 @@ try {
         record('readyBladeHeight', Math.abs(a.y), label);
         record('readyLowerGrip', segmentGap(palm(hand), palm(hand), a, b).distance, label);
         minimumReadyGap = Math.min(minimumReadyGap, palm(topSd).distanceTo(palm(hand)));
-        assert.ok(normalHip - P('Hips').y > .14, `${label}: did not sit down for the draw`);
+        // Neutral ready now already bends the knees by 7 cm. Keep an absolute
+        // draw-height guard as well: lowering the comparison alone could hide a regression.
+        assert.ok(normalHip - P('Hips').y > .10 && P('Hips').y < .70, `${label}: did not sit down for the draw`);
         assert.ok(Math.abs(P('FootL').x - P('FootR').x) - normalWidth > .2, `${label}: skates not planted wide`);
-        assert.ok(palm(topSd).y < P('UpperArm' + topSd).y - .14, `${label}: glove held at the shoulder`);
+        // Palm height changes with shaft roll; test the anatomical wrist as
+        // well, rather than treating the palm landmark as the wrist joint.
+        assert.ok(P('Hand' + topSd).y < P('UpperArm' + topSd).y - .175
+          && palm(topSd).y < P('UpperArm' + topSd).y - .12, `${label}: glove held at the shoulder`);
       }
       if (i === fps * 2) {
         const before = P('Chest').clone(), glove = palm(topSd).clone();
