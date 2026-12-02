@@ -20,7 +20,7 @@ export type ReplaySpec = {
 };
 
 /** Goals: the live celebration (rink seconds), then the replay from a few seconds before the goal. */
-export const GOAL_SHOW = { celebrate: 3.4, before: 5.4, after: 1.5 };
+export const GOAL_SHOW = { celebrate: 3.4, before: 5.4, after: 3.2 };
 /** Slow motion around the key moment: from `before` seconds ahead to `after` past it, at `rate`. */
 export const SLOW = { before: 1.0, after: .55, rate: .36 };
 /** The least game time between two replays of moments at stoppages (seconds of the game clock). */

@@ -1,3 +1,4 @@
+import type { CelebKind } from './playRink';
 import type { GameEvent, Player, Team } from '../types';
 import { endsSwitched, FACEOFF_SPOTS, pctX, pctY, RINK } from './rinkGeometry';
 
@@ -10,7 +11,9 @@ export type Track = { id: string; side: 0 | 1; goalie?: boolean; keys: Key[] };
  *  `dir`: the attacked net is at +x (1) or -x (-1); teams switch ends between periods. */
 /** `touches`: who had the puck on his stick, when (clip time 0..1) — passes and shots are animated from them.
  *  `shot`: the type of the goal shot (windup and follow-through of the scorer). */
-export type ReplayClip = { label: string; duration: number; release: number; goal: number; tracks: Track[]; puck: Key[]; scorer: string; attacking: 0 | 1; bodies?: boolean; dir?: 1 | -1; touches?: { id: string; t0: number; t1: number }[]; shot?: GameEvent['shotType'] };
+/** Normalized active interval plus original gesture start (combo gestures keep it). */
+export type ReplayCelebration = { id: string; kind: CelebKind; t0: number; t1: number; start: number };
+export type ReplayClip = { celebrations?: ReplayCelebration[]; label: string; duration: number; release: number; goal: number; tracks: Track[]; puck: Key[]; scorer: string; attacking: 0 | 1; bodies?: boolean; dir?: 1 | -1; touches?: { id: string; t0: number; t1: number }[]; shot?: GameEvent['shotType'] };
 export const clamp = (x: number, a: number, b: number) => Math.max(a, Math.min(b, x));
 /** Direction of the attack in a clip: +1 toward the right-hand net (x = 100), -1 toward the left one. */
 export const attackDir = (clip: Pick<ReplayClip, 'attacking' | 'dir'>): 1 | -1 => clip.dir ?? (clip.attacking ? -1 : 1);
@@ -122,7 +125,16 @@ export function buildReplayClip(e: GameEvent, home: Team, away: Team, players: R
   // Away attacks the left net in the 1st period; everybody switches ends every period.
   const flip = (side === 1) !== endsSwitched(e.period);
   const mirror = (p: Key) => flip ? { ...p, x: 100 - p.x } : p;
-  return { label: e.strength === 'EN' ? 'Бросок в пустые ворота' : labels[shot], duration: 8, release, goal, tracks: tracks.map(tr => ({ ...tr, keys: tr.keys.map(mirror) })), puck: puck.map(mirror), scorer: e.player, attacking: side, dir: flip ? -1 : 1, shot };
+  // Legacy box-score reconstructions also need a visible celebration tail.
+  // Preserve every pre-existing instant in seconds; only hold the final pose
+  // longer, never retime the flight or manufacture new puck tracking data.
+  const duration = Math.max(8, goal * 8 + 3.4), ratio = 8 / duration;
+  const tail = (keys: Key[]) => {
+    const result = keys.map(p => ({ ...mirror(p), t: p.t * ratio }));
+    if (ratio < 1 && result.length) result.push({ ...result[result.length - 1], t: 1 });
+    return result;
+  };
+  return { label: e.strength === 'EN' ? 'Бросок в пустые ворота' : labels[shot], duration, release: release * ratio, goal: goal * ratio, tracks: tracks.map(tr => ({ ...tr, keys: tail(tr.keys) })), puck: tail(puck), scorer: e.player, attacking: side, dir: flip ? -1 : 1, shot };
 }
 
 /** Moves of the played match the 3D figures act out: dekes (side, toe drag, between the legs, spin-o-rama, shot fake), body checks (shoulder, hip, board pin), a stick lift, a kick off the skate, a dive, a fight, the goalie's freeze (glove / cover), the goal celebrations — and the infractions (FoulMove). */

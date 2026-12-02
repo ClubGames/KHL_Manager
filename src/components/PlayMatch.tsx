@@ -179,6 +179,8 @@ export interface PlayMatchProps {
   H: Team; A: Team; P: Record<string, Player>;
   /** the manager's side */
   userIdx: 0 | 1;
+  /** Exhibition observer: no human seat on either bench or skater. */
+  spectator?: boolean;
   /** the match over: its goal clips (a career keeps them with the save) */
   onDone: (clips: GameClips) => void;
   /**
@@ -193,7 +195,7 @@ export interface PlayMatchProps {
 }
 
 /** The played match: the rink, the input, the HUD, the intermissions, the final. */
-export function PlayMatchCore({ sim, H, A, P, userIdx, onDone, standalone, onCancel, onBack, outro: outroInfo }: PlayMatchProps) {
+export function PlayMatchCore({ sim, H, A, P, userIdx, onDone, standalone, onCancel, onBack, outro: outroInfo, spectator = false }: PlayMatchProps) {
   const shootoutOnly = standalone?.kind === 'so' ? standalone : null;
   const settings = useSettings();
   const [phase, setPhase] = useState<Phase>('intro');
@@ -232,7 +234,7 @@ export function PlayMatchCore({ sim, H, A, P, userIdx, onDone, standalone, onCan
   const toastId = useRef(0);
   const prevCommands = useRef(new Set<Command>());
   const root = useRef<HTMLDivElement>(null);
-  const touchUI = settings.playTouch === 'on' || (settings.playTouch === 'auto' && typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches);
+  const touchUI = !spectator && (settings.playTouch === 'on' || (settings.playTouch === 'auto' && typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches));
   // What he plays on, for the hints: a gamepad as soon as one is connected (outside play the pads are polled here;
   // during play the game loop reads them), else the touch screen or the keyboard.
   const device: InputDevice = detectDevice(padOn, touchUI);
@@ -277,7 +279,7 @@ export function PlayMatchCore({ sim, H, A, P, userIdx, onDone, standalone, onCan
     if (k === 'so') {
       // the shootout on the ice: the manager takes his team's attempts, the goalies (and the other side's shooters) are the AI
       rink.current = new PlayRink({
-        home: H, away: A, players: P, lineups: [sim.team(0).lineup, sim.team(1).lineup], userSide: userIdx, kind: 'so',
+        home: H, away: A, players: P, lineups: [sim.team(0).lineup, sim.team(1).lineup], userSide: spectator ? null : userIdx, kind: 'so',
         so: { order: sim.soOrders() }, ...fixed.current, autoSwitch: settings.playAutoSwitch,
         goalies: [sim.goalies[0] ?? sim.team(0).lineup.starterG, sim.goalies[1] ?? sim.team(1).lineup.starterG], score: [sim.score[0], sim.score[1]], period: sim.period + 1,
         timeouts: [false, false],
@@ -292,13 +294,13 @@ export function PlayMatchCore({ sim, H, A, P, userIdx, onDone, standalone, onCan
     const start = sim.sec;
     const box = carry.current ? ([carry.current[0].map(([id, end, coin]) => [id, end - start, coin]), carry.current[1].map(([id, end, coin]) => [id, end - start, coin])] as [[string, number, boolean?][], [string, number, boolean?][]]) : undefined;
     rink.current = new PlayRink({
-      home: H, away: A, players: P, lineups: [sim.team(0).lineup, sim.team(1).lineup], userSide: userIdx, kind: k,
+      home: H, away: A, players: P, lineups: [sim.team(0).lineup, sim.team(1).lineup], userSide: spectator ? null : userIdx, kind: k,
       flip: endsSwitched(sim.period), ...fixed.current, autoSwitch: settings.playAutoSwitch,
       goalies: [sim.goalies[0] ?? sim.team(0).lineup.starterG, sim.goalies[1] ?? sim.team(1).lineup.starterG], box, score: [sim.score[0], sim.score[1]], period: sim.period,
       timeouts: [timeouts.current[0], timeouts.current[1]],
     });
-    if (coachPlan) rink.current.setCoachPlan(userIdx, coachPlan);
-    else {
+    if (!spectator && coachPlan) rink.current.setCoachPlan(userIdx, coachPlan);
+    else if (!spectator) {
       const fc = sim.tactics[userIdx].forecheck;
       rink.current.forecheck[userIdx] = fc === 'aggressive' ? 1 : fc === 'trap' ? -1 : 0;
       rink.current.attackStyle[userIdx] = sim.tactics[userIdx].style;
@@ -318,7 +320,7 @@ export function PlayMatchCore({ sim, H, A, P, userIdx, onDone, standalone, onCan
           const g = k.goalsFor[k.goalsFor.length - 1];
           goals.current.push({ event: e, tau: g?.tau ?? k.tau, period: sim.period });
           const mine = o.side === userIdx;
-          toast(`${mine ? 'ГОЛ!' : 'Гол соперника'} ${P[o.shooter]?.name ?? ''}${o.assists.length ? ` (${o.assists.map((a) => P[a]?.name).join(', ')})` : ''}`, 'goal', 3600);
+          toast(`${spectator ? `ГОЛ! ${(o.side ? A : H).short}` : mine ? 'ГОЛ!' : 'Гол соперника'} ${P[o.shooter]?.name ?? ''}${o.assists.length ? ` (${o.assists.map((a) => P[a]?.name).join(', ')})` : ''}`, 'goal', 3600);
         }
       } else if (o.type === 'penalty' || o.type === 'hit') {
         sim.recordPlayed(k.clock, o);
@@ -343,7 +345,7 @@ export function PlayMatchCore({ sim, H, A, P, userIdx, onDone, standalone, onCan
 
   /** Clips of this block's goals, cut while the rink still has their frames. */
   const keepClips = (k: PlayRink) => {
-    for (const g of goals.current) if (!g.clip && g.period === sim.period) g.clip = k.goalClip(g.tau) ?? undefined;
+    for (const g of goals.current) if (g.period === sim.period) g.clip = k.goalClip(g.tau) ?? undefined;
   };
 
   /** The shootout played on the ice into the books: the series' board, then the final. */
@@ -423,7 +425,7 @@ export function PlayMatchCore({ sim, H, A, P, userIdx, onDone, standalone, onCan
     const k = rink.current;
     // (with the settings open the pause key goes back to the menu first)
     if (c === 'pause') { if (setOpen) { setSetOpen(false); return; } if (phase === 'playing' && !replay) setPaused((p) => !p); return; }
-    if (!k || paused || phase !== 'playing') return;
+    if (!k || paused || phase !== 'playing' || (spectator && c !== 'replay')) return;
     // a shootout: no lines, no goalie to pull, no timeout — only the replay of the last goal
     if (k.shootout && c !== 'replay') return;
     if (c === 'pull') { const on = !k.pulled[userIdx]; k.setPulled(userIdx, on); toast(on ? 'Вратарь уходит — шестой полевой' : 'Вратарь возвращается в ворота'); }
@@ -445,8 +447,8 @@ export function PlayMatchCore({ sim, H, A, P, userIdx, onDone, standalone, onCan
 
   const openReplay = (g: GoalItem) => {
     const k = rink.current;
-    if (!g.clip && k && g.period === sim.period) {
-      if (k.tau - g.tau < 2.3) return; // the frames after the goal are still coming
+    if (k && g.period === sim.period) {
+      if (k.tau - g.tau < 3.5) return; // the frames after the goal are still coming
       g.clip = k.goalClip(g.tau) ?? undefined;
     }
     setReplay(g);
@@ -496,7 +498,7 @@ export function PlayMatchCore({ sim, H, A, P, userIdx, onDone, standalone, onCan
       // … while it holds the clock: the teams' entrance, a replay (skippable; a safety cap all the same)
       if (ticker.hold && held < 240) { held += dt; raf = requestAnimationFrame(loop); return; }
       if (!ticker.hold) held = 0;
-      const pad = framePad(k, keys.current, gp.pad, touch.current, mouse.current, now, settingsRef.current);
+      const pad = spectator ? undefined : framePad(k, keys.current, gp.pad, touch.current, mouse.current, now, settingsRef.current);
       k.advance(dt, pad);
       book(k, k.drain());
       ticker.tau = Math.max(0, k.tau - 1 / 60);
@@ -548,13 +550,13 @@ export function PlayMatchCore({ sim, H, A, P, userIdx, onDone, standalone, onCan
   const ppLeft = hud && ppSide !== null ? hud.boxed[1 - ppSide][0]?.left ?? 0 : 0;
 
   return (
-    <div ref={root} className="fixed inset-0 z-30 bg-bg text-text flex flex-col select-none overflow-hidden" data-play-match data-phase={phase} style={{ touchAction: 'none' }}>
+    <div ref={root} className="fixed inset-0 z-30 bg-bg text-text flex flex-col select-none overflow-hidden" data-play-match data-spectator={spectator || undefined} data-phase={phase} style={{ touchAction: 'none' }}>
       {/* Scoreboard */}
       <header className="flex items-center gap-2 px-2 sm:px-3 py-1.5 border-b border-line bg-panel/95 pt-[max(.375rem,env(safe-area-inset-top))] pl-[max(.5rem,env(safe-area-inset-left))] pr-[max(.5rem,env(safe-area-inset-right))]">
         <div className="flex items-center gap-1.5 min-w-0 flex-1">
           <TeamLogo team={H} size={26} />
           <span className="font-semibold truncate hidden sm:inline">{H.short}</span>
-          {userIdx === 0 && <span className="text-[9px] uppercase tracking-wide text-ice" title="Ваша команда">вы</span>}
+          {!spectator && userIdx === 0 && <span className="text-[9px] uppercase tracking-wide text-ice" title="Ваша команда">вы</span>}
         </div>
         <div className="flex flex-col items-center leading-none" data-play-score={`${score[0]}:${score[1]}`}>
           <span className="font-display text-2xl tabular">{score[0]} : {score[1]}</span>
@@ -563,10 +565,11 @@ export function PlayMatchCore({ sim, H, A, P, userIdx, onDone, standalone, onCan
           </span>
         </div>
         <div className="flex items-center gap-1.5 min-w-0 flex-1 justify-end">
-          {userIdx === 1 && <span className="text-[9px] uppercase tracking-wide text-ice" title="Ваша команда">вы</span>}
+          {!spectator && userIdx === 1 && <span className="text-[9px] uppercase tracking-wide text-ice" title="Ваша команда">вы</span>}
           <span className="font-semibold truncate hidden sm:inline">{A.short}</span>
           <TeamLogo team={A} size={26} />
         </div>
+        {spectator && <span className="text-[10px] text-ice" data-spectator-badge>ИИ × ИИ</span>}
         {phase === 'playing' && (
           <button type="button" className="ml-1 rounded-sm border border-line px-2 py-1 text-xs hover:bg-panel2" onClick={() => setPaused(true)} aria-label="Пауза" data-play-pause>
             <Icon name="pause" />
@@ -577,7 +580,7 @@ export function PlayMatchCore({ sim, H, A, P, userIdx, onDone, standalone, onCan
       {/* Situation strip */}
       {phase === 'playing' && hud && !hud.so && (ppSide !== null || hud.men[0] !== 5 || hud.men[1] !== 5 || hud.delayed !== null || hud.pulled || hud.faceoff) && (
         <div className="absolute left-1/2 -translate-x-1/2 top-[calc(env(safe-area-inset-top)+3.4rem)] z-20 flex items-center justify-center gap-2 text-[11px] px-2 py-0.5 rounded-sm bg-black/55 text-white pointer-events-none" data-play-strip>
-          {ppSide !== null && <span className={cn('rounded-sm px-1.5 font-semibold', ppSide === userIdx ? 'bg-ok/15 text-ok' : 'bg-accent/15 text-accent')} data-play-manpower>{ppSide === userIdx ? 'Большинство' : 'Меньшинство'} {hud.men[userIdx]}×{hud.men[1 - userIdx]} · {fmtClock(Math.ceil(ppLeft))}</span>}
+          {ppSide !== null && <span className={cn('rounded-sm px-1.5 font-semibold', ppSide === userIdx ? 'bg-ok/15 text-ok' : 'bg-accent/15 text-accent')} data-play-manpower>{spectator ? `Большинство ${(ppSide ? A : H).short}` : ppSide === userIdx ? 'Большинство' : 'Меньшинство'} {hud.men[userIdx]}×{hud.men[1 - userIdx]} · {fmtClock(Math.ceil(ppLeft))}</span>}
           {ppSide === null && hud.men[0] !== 5 && <span className="rounded-sm px-1.5 bg-amber/15 text-amber font-semibold">{hud.men[0]} на {hud.men[1]}</span>}
           {hud.delayed !== null && <span className="rounded-sm px-1.5 bg-gold/20 text-gold font-semibold" data-play-delayed>Отложенный штраф</span>}
           {hud.pulled && <span className="rounded-sm px-1.5 bg-accent/15 text-accent font-semibold">Без вратаря</span>}
@@ -606,7 +609,7 @@ export function PlayMatchCore({ sim, H, A, P, userIdx, onDone, standalone, onCan
         )}
 
         {/* HUD: the controlled player, the shot meter */}
-        {phase === 'playing' && hud && (
+        {!spectator && phase === 'playing' && hud && (
           <div className={cn('absolute pointer-events-none flex flex-col gap-1 w-[min(46vw,220px)] z-10', touchUI ? 'left-1/2 -translate-x-1/2 bottom-2 w-[min(34vw,200px)]' : 'left-2 bottom-2')} data-play-hud>
             {!hud.so && <LineChip line={hud.line} touchUI={touchUI} />}
             {ctlName && (
@@ -626,7 +629,7 @@ export function PlayMatchCore({ sim, H, A, P, userIdx, onDone, standalone, onCan
         )}
 
         {/* The draw: «now!» the moment the puck falls, then how it was timed */}
-        {phase === 'playing' && hud && (hud.foCue === 'now' || hud.foCall) && (
+        {!spectator && phase === 'playing' && hud && (hud.foCue === 'now' || hud.foCall) && (
           <div className="absolute left-1/2 top-[22%] -translate-x-1/2 -translate-y-1/2 z-20 pointer-events-none" data-play-fo-cue={hud.foCue === 'now' ? 'now' : 'call'}>
             <span className={cn('rounded-md px-4 py-1.5 font-display text-2xl shadow-xl', hud.foCue === 'now' ? 'bg-ice text-bg animate-pulse' : hud.foCall === 'Идеально!' ? 'bg-ok text-bg' : 'bg-black/65 text-white')}>
               {hud.foCue === 'now' ? (device === 'gamepad' ? 'RB!' : device === 'touch' ? 'Жми!' : 'F!') : hud.foCall}
@@ -644,7 +647,7 @@ export function PlayMatchCore({ sim, H, A, P, userIdx, onDone, standalone, onCan
         </div>
 
         {/* Desktop quick actions */}
-        {phase === 'playing' && !touchUI && !hud?.so && (
+        {phase === 'playing' && !spectator && !touchUI && !hud?.so && (
           <div className="absolute right-2 bottom-2 flex gap-1.5 z-10">
             <Button size="sm" onClick={() => command('change')} data-play-change>Смена звена <kbd className="opacity-60">{bindKeys('change')}</kbd></Button>
             <Button size="sm" variant={hud?.pulled ? 'primary' : 'secondary'} onClick={() => command('pull')} data-play-pull>{hud?.pulled ? 'Вернуть вратаря' : 'Снять вратаря'} <kbd className="opacity-60">{bindKeys('pull')}</kbd></Button>
@@ -657,7 +660,7 @@ export function PlayMatchCore({ sim, H, A, P, userIdx, onDone, standalone, onCan
             <div className="text-[11px] uppercase tracking-[.2em] text-white/70">Тайм-аут · {(hud.to.side ? A : H).name}</div>
             <div className="font-display text-2xl tabular leading-none" data-play-timeout-left>0:{String(Math.ceil(hud.to.left)).padStart(2, '0')}</div>
             <div className="text-[11px] text-white/70">{hud.to.side === userIdx ? 'Тренер объясняет установку, игроки отдыхают' : 'Соперник отдыхает и получает установку'}</div>
-            <Button size="sm" onClick={() => command('timeout')} data-play-timeout-skip>Продолжить игру</Button>
+            {!spectator && <Button size="sm" onClick={() => command('timeout')} data-play-timeout-skip>Продолжить игру</Button>}
           </div>
         )}
         {phase === 'playing' && touchUI && !paused && !hud?.to && !show && <TouchControls touch={touch} labels={hud?.labels ?? { shoot: 'Бросок', pass: 'Пас', deke: 'Финт' }} onCommand={command} pulled={!!hud?.pulled} faceoff={!!hud?.faceoff} context={hud?.context ?? 'carry'} timeout={!!hud?.tol && !hud?.to} calls={!hud?.so} />}
@@ -672,16 +675,16 @@ export function PlayMatchCore({ sim, H, A, P, userIdx, onDone, standalone, onCan
           </div>
           {shootoutOnly
             ? <p className="text-sm text-muted mb-3" data-play-so-intro>Серия буллитов: за свою команду бросаете вы — один на один с вратарём, от центра. Вратари и бьющие соперника — за компьютером. По три броска разными игроками, при равенстве — по одному до первого промаха.</p>
-            : <p className="text-sm text-muted mb-3">Вы управляете хоккеистом своей команды: с шайбой — тем, кто её ведёт, в обороне — ближайшим к шайбе (можно переключаться). Остальные играют сами. {standalone ? 'Товарищеский матч: результат никуда не записывается.' : 'Голы, броски и штрафы идут в протокол как в обычном матче.'}</p>}
+            : spectator ? <p className="text-sm text-muted mb-3" data-spectator-intro>Боты против ботов: обе команды, смены и вратари под управлением ИИ. Доступны камера, пауза и повторы. Матч вне карьеры — без записи результата.</p> : <p className="text-sm text-muted mb-3">Вы управляете хоккеистом своей команды: с шайбой — тем, кто её ведёт, в обороне — ближайшим к шайбе (можно переключаться). Остальные играют сами. {standalone ? 'Товарищеский матч: результат никуда не записывается.' : 'Голы, броски и штрафы идут в протокол как в обычном матче.'}</p>}
           <div className={cn('grid grid-cols-1 gap-2 w-full text-left mb-3', shootoutOnly ? 'sm:grid-cols-2' : 'sm:grid-cols-3')}>
             {!shootoutOnly && <SettingPick label="Период" value={settings.playPeriod} options={[[3, '3 мин'], [5, '5 мин'], [8, '8 мин'], [12, '12 мин']]} onChange={(v) => setSettings({ playPeriod: v })} id="playPeriod" />}
             <SettingPick label="Сложность" value={settings.playDifficulty} options={[['rookie', 'Новичок'], ['pro', 'Профи'], ['star', 'Звезда']]} onChange={(v) => setSettings({ playDifficulty: v })} id="playDifficulty" />
             <SettingPick label="Вид" value={settings.matchView} options={[['3d', '3D'], ['2d', '2D']]} onChange={(v) => setSettings({ matchView: v })} id="matchView" />
           </div>
-          {!shootoutOnly && <CoachPlan value={coachPlan} onChange={choosePlan} />}
-          <Controls device={device} />
+          {!spectator && !shootoutOnly && <CoachPlan value={coachPlan} onChange={choosePlan} />}
+          {!spectator && <Controls device={device} />}
           <div className="flex gap-2 mt-4 flex-wrap justify-center">
-            <Button variant="primary" size="lg" onClick={begin} data-play-start><Icon name="play" /> {shootoutOnly ? 'Начать серию' : 'Начать матч'}</Button>
+            <Button variant="primary" size="lg" onClick={begin} data-play-start><Icon name="play" /> {shootoutOnly ? 'Начать серию' : spectator ? 'Начать просмотр' : 'Начать матч'}</Button>
             <Button size="lg" variant="ghost" onClick={simRest} disabled={busy}>Досимулировать</Button>
             {standalone && <Button size="lg" variant="ghost" onClick={standalone.onQuit} data-play-quit>Назад</Button>}
           </div>
@@ -701,19 +704,19 @@ export function PlayMatchCore({ sim, H, A, P, userIdx, onDone, standalone, onCan
           <p className="text-xs text-muted mb-3">{hud?.so ? `Буллиты · серия ${hud.so.so[0]}:${hud.so.so[1]}` : `${periodLabel} · ${hud ? fmtClock(Math.max(0, Math.ceil(hud.len - hud.clock))) : ''} · счёт ${score[0]}:${score[1]}`}</p>
           <div className="flex flex-col gap-2 w-full max-w-xs">
             <Button variant="primary" size="lg" onClick={() => setPaused(false)} data-play-resume>Продолжить</Button>
-            {!hud?.so && <>
+            {!spectator && !hud?.so && <>
             <Button onClick={() => { rink.current?.requestChange(userIdx); setPaused(false); }}>Смена звена</Button>
             <Button onClick={() => { const kk = rink.current; if (kk) kk.setPulled(userIdx, !kk.pulled[userIdx]); setPaused(false); }}>{hud?.pulled ? 'Вернуть вратаря' : 'Снять вратаря'}</Button>
             <Button onClick={() => { setPaused(false); if (rink.current) timeout(rink.current); }} disabled={!hud?.tol || !!hud?.to} data-play-pause-timeout>{hud?.tol ? 'Тайм-аут (30 с)' : 'Тайм-аут уже взят'}</Button>
             </>}
             <Button variant="ghost" onClick={() => setSetOpen(true)} data-play-settings><Icon name="settings" /> Настройки</Button>
-            <Button variant="ghost" onClick={() => setHelp((h) => !h)}>{help ? 'Скрыть управление' : 'Управление'}</Button>
+            {!spectator && <Button variant="ghost" onClick={() => setHelp((h) => !h)}>{help ? 'Скрыть управление' : 'Управление'}</Button>}
             {goals.current.length > 0 && <Button variant="ghost" onClick={() => openReplay(goals.current[goals.current.length - 1])}>Повтор последнего гола</Button>}
             <Button variant="ghost" onClick={simRest} disabled={busy} data-play-simrest>{busy ? 'Симуляция…' : shootoutOnly ? 'Досимулировать серию' : 'Досимулировать матч'}</Button>
             {standalone && <Button variant="ghost" onClick={standalone.onQuit} data-play-quit>Выйти в меню</Button>}
           </div>
-          {!hud?.so && <CoachPlan value={coachPlan} energy={rink.current?.shiftEnergy(userIdx)} onChange={choosePlan} onChangeLine={() => { rink.current?.requestChange(userIdx); toast('Смена заказана: игроки дождутся безопасного момента.'); }} />}
-          {help && <div className="mt-3 w-full"><Controls device={device} /></div>}
+          {!spectator && !hud?.so && <CoachPlan value={coachPlan} energy={rink.current?.shiftEnergy(userIdx)} onChange={choosePlan} onChangeLine={() => { rink.current?.requestChange(userIdx); toast('Смена заказана: игроки дождутся безопасного момента.'); }} />}
+          {help && !spectator && <div className="mt-3 w-full"><Controls device={device} /></div>}
         </Sheet>
       )}
 
@@ -721,10 +724,10 @@ export function PlayMatchCore({ sim, H, A, P, userIdx, onDone, standalone, onCan
       {phase === 'break' && !setOpen && (
         <Sheet>
           <h2 className="font-display text-xl mb-1">{periodLabel} завершён</h2>
-          <CoachPlan value={coachPlan} onChange={choosePlan} />
+          {!spectator && <CoachPlan value={coachPlan} onChange={choosePlan} />}
           <BoxLine sim={sim} home={H.short} away={A.short} />
           <GoalList goals={goals.current} P={P} onReplay={(g) => setReplay(g)} />
-          {blockKind() === 'so' && (() => {
+          {!spectator && blockKind() === 'so' && (() => {
             const cands = sim.shootoutCandidates(userIdx);
             const cur = (soPick ?? sim.soOrder[userIdx] ?? []).filter((id) => cands.includes(id));
             const value = [...cur, ...cands.filter((id) => !cur.includes(id))].slice(0, 3);

@@ -120,7 +120,7 @@ function prepare(scene: T.Object3D): Template {
 /** Kit shader: base colour + bands defined in rest-pose space. kind 0 jersey, 1 socks, 2 pants, 3 referee's
  *  shirt (stripes, orange armbands), 4 linesman's shirt (stripes). */
 function kitMaterial(kind: 0 | 1 | 2 | 3 | 4, base: string, trim: string, trim2: string) {
-  const material = new T.MeshStandardMaterial({ color: base, roughness: kind === 2 ? .55 : .72 });
+  const material = new T.MeshStandardMaterial({ color: base, roughness: kind === 2 ? .8 : .86 });
   const uniforms = { uTrim: { value: new T.Color(trim) }, uTrim2: { value: new T.Color(trim2) }, uKind: { value: kind } };
   material.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, uniforms);
@@ -145,9 +145,24 @@ function kitMaterial(kind: 0 | 1 | 2 | 3 | 4, base: string, trim: string, trim2:
           diffuseColor.rgb = mix(mix(diffuseColor.rgb, uTrim, band(y, .34, .40)), uTrim2, band(y, .42, .445));
         } else {
           diffuseColor.rgb = mix(diffuseColor.rgb, uTrim, band(y, .645, .675) + band(ax, .175, .2) * step(.7, y));
+        }
+        // Subtle rest-space panels and knit, stable under skinning. Derivative
+        // filtering fades subpixel threads instead of sparkling at TV distance.
+        if (uKind < 2.5) {
+          float detail = 1.0 - smoothstep(.35, 1.1, max(fwidth(ax), fwidth(y)) * 260.0);
+          float knit = sin(ax * 1650.0) * sin(y * 1400.0);
+          diffuseColor.rgb *= 1.0 + knit * .026 * detail;
+          float folds = sin(y * 95.0 + sin(ax * 24.0) * 2.0) * sin(ax * 38.0 + y * 19.0);
+          diffuseColor.rgb *= .98 + .02 * folds;
+          if (uKind < .5) {
+            float sidePanel = smoothstep(.20, .26, ax) * (1.0 - step(.3, ax)) * band(y, 1.16, 1.42);
+            diffuseColor.rgb *= 1.0 - .08 * sidePanel;
+            float seam = 1.0 - smoothstep(.001, .003, abs(ax - .224));
+            diffuseColor.rgb *= 1.0 - .06 * seam * band(y, 1.16, 1.42);
+          }
         }`);
   };
-  material.customProgramCacheKey = () => 'khl-kit-1';
+  material.customProgramCacheKey = () => 'khl-kit-2';
   return material;
 }
 

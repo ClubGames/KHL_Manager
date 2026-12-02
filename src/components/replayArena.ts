@@ -117,6 +117,22 @@ function paintIce(ctx: CanvasRenderingContext2D, w: number, h: number, logo?: HT
   const grad = ctx.createRadialGradient(w / 2, h / 2, h * .1, w / 2, h / 2, w * .6);
   grad.addColorStop(0, '#f4fafd'); grad.addColorStop(1, '#dbe9f0');
   ctx.fillStyle = grad; ctx.fillRect(0, 0, w, h);
+  // The resurfacer leaves overlapping longitudinal lanes and faint cloudy
+  // frost under the clear top layer. Seeded painting is identical on seek and
+  // across quality presets; the markings below remain readable.
+  ctx.save();
+  for (let lane = 0; lane < 13; lane++) {
+    ctx.fillStyle = lane % 2 ? 'rgba(255,255,255,.07)' : 'rgba(137,164,180,.025)';
+    ctx.fillRect(0, lane * h / 13, w, h / 13);
+  }
+  const frost = rng(634);
+  for (let i = 0; i < 115; i++) {
+    const x = frost() * w, y = frost() * h, r = (25 + frost() * 70) * u;
+    const cloud = ctx.createRadialGradient(x, y, 0, x, y, r);
+    cloud.addColorStop(0, 'rgba(131,161,181,.07)'); cloud.addColorStop(1, 'rgba(131,161,181,0)');
+    ctx.fillStyle = cloud; ctx.fillRect(x - r, y - r, r * 2, r * 2);
+  }
+  ctx.restore();
   // skate scratches and snow: very faint, so the ice does not look like plastic
   const rand = rng(77);
   ctx.globalAlpha = .05; ctx.strokeStyle = '#7d99a8'; ctx.lineWidth = u;
@@ -171,6 +187,20 @@ function paintIce(ctx: CanvasRenderingContext2D, w: number, h: number, logo?: HT
   // the referees' crease: a red half circle on the ice in front of the timekeepers (the near side, world +z)
   ctx.strokeStyle = RED; ctx.lineWidth = Math.max(3 * u, X(RINK.lineWidth));
   ctx.beginPath(); ctx.arc(X(HALF_L), Y(RINK.width), X(3), Math.PI, Math.PI * 2); ctx.stroke();
+  // Skates scuff the frozen surface ABOVE the painted markings. Curved cuts
+  // cluster at faceoff spots/creases; cross-rink traffic remains understated.
+  ctx.save(); ctx.lineWidth = .65 * u;
+  const wear = rng(115), wearSpots = [FACEOFF_SPOTS.center, ...FACEOFF_SPOTS.end, ...FACEOFF_SPOTS.neutral];
+  for (let i = 0; i < 1400; i++) {
+    const spot = wearSpots[i % wearSpots.length];
+    const local = i % 3 !== 0;
+    const x = local ? X(spot.x) + (wear() - .5) * X(11) : wear() * w;
+    const y = local ? Y(spot.y) + (wear() - .5) * Y(10) : wear() * h;
+    const radius = (25 + wear() * 95) * u, angle = wear() * Math.PI * 2;
+    ctx.strokeStyle = i % 4 ? 'rgba(92,125,146,.13)' : 'rgba(255,255,255,.32)';
+    ctx.beginPath(); ctx.arc(x, y, radius, angle, angle + .12 + wear() * .65); ctx.stroke();
+  }
+  ctx.restore();
   // the ice gets a little snowy along the boards
   const edge = ctx.createLinearGradient(0, 0, 0, h);
   edge.addColorStop(0, 'rgba(200,214,222,.35)'); edge.addColorStop(.04, 'rgba(200,214,222,0)'); edge.addColorStop(.96, 'rgba(200,214,222,0)'); edge.addColorStop(1, 'rgba(200,214,222,.35)');
@@ -326,7 +356,30 @@ export function buildArena(scene: T.Object3D, home: Team, away: Team, anisotropy
   // Ice material: the painted texture, plus an optional planar reflection of the players (blurred, fresnel-weighted).
   const iceReflection = { texture: { value: null as T.Texture | null }, matrix: { value: new T.Matrix4() }, strength: { value: 0 } };
   const iceLamps = { value: 1 }, iceBoards = { value: null as T.Texture | null };
-  const iceMat = mat(new T.MeshStandardMaterial({ map: iceTex, roughness: .3, metalness: 0 }));
+  const iceMat = mat(new T.MeshStandardMaterial({ map: iceTex, roughness: .52, metalness: 0 }));
+  // A small, repeating height/roughness tile, not another rink-sized texture.
+  // Microscopic scoring catches the light without turning ice into a mirror.
+  const micro = canvas(512, 512), random = rng(914);
+  if (micro.ctx) {
+    const c = micro.ctx, image = c.createImageData(512, 512);
+    for (let i = 0; i < image.data.length; i += 4) {
+      const v = 174 + Math.floor(random() * 32);
+      image.data[i] = image.data[i + 1] = image.data[i + 2] = v; image.data[i + 3] = 255;
+    }
+    c.putImageData(image, 0, 0); c.lineWidth = .6;
+    for (let i = 0; i < 340; i++) {
+      const x = random() * 512, y = random() * 512, a = random() * Math.PI * 2, l = 8 + random() * 70;
+      c.strokeStyle = i % 3 ? 'rgba(65,75,85,.19)' : 'rgba(245,250,255,.4)';
+      c.beginPath(); c.moveTo(x, y); c.lineTo(x + Math.cos(a) * l, y + Math.sin(a) * l); c.stroke();
+    }
+  }
+  const microTex = tex(micro.c); microTex.colorSpace = T.NoColorSpace;
+  microTex.wrapS = microTex.wrapT = T.RepeatWrapping;
+  // ShapeGeometry UVs are in metres, like the marking texture above.
+  microTex.repeat.set(1 / 5, 1 / 5);
+  iceMat.bumpMap = microTex; iceMat.bumpScale = .007;
+  iceMat.roughnessMap = microTex;
+
   iceMat.onBeforeCompile = shader => {
     shader.uniforms.uRefl = iceReflection.texture; shader.uniforms.uReflMat = iceReflection.matrix; shader.uniforms.uReflOn = iceReflection.strength; shader.uniforms.uLamps = iceLamps; shader.uniforms.uBoards = iceBoards;
     shader.vertexShader = shader.vertexShader
@@ -377,7 +430,7 @@ export function buildArena(scene: T.Object3D, home: Team, away: Team, anisotropy
         }
         #include <opaque_fragment>`);
   };
-  iceMat.customProgramCacheKey = () => 'khl-ice-reflect-3';
+  iceMat.customProgramCacheKey = () => 'khl-ice-reflect-4';
   const ice = mesh(new T.ShapeGeometry(shape, 24), iceMat);
   ice.rotation.x = -Math.PI / 2;
   // Home logo at centre ice once it has loaded (same-origin logos only: a tainted canvas cannot be uploaded).

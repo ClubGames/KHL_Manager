@@ -10,6 +10,11 @@ const r = parseRosterText(await (await fetch('/scripts/fixtures/test-roster.json
 const [home, away] = r.teams;
 const event: GameEvent = { period: 1, sec: 481, time: '11:59', type: 'goal', team: home.id, player: home.lineup.F[0][0]!, players: [], goalie: away.lineup.starterG, ice: [home.lineup.F[0].filter((id): id is string => !!id), away.lineup.F[0].filter((id): id is string => !!id)], x: 81, y: 38, shotType: 'slap', strength: 'EV', score: [1, 0], text: 'Проверка броска и попадания' };
 const clip = buildReplayClip(event, home, away, r.players)!;
+const gesture = new URLSearchParams(location.search).get('celebration');
+if (gesture === 'celKnee' || gesture === 'celStick' || gesture === 'cel1') {
+  clip.celebrations = [{ id: clip.scorer, kind: gesture, start: clip.goal + .2 / clip.duration,
+    t0: clip.goal + .2 / clip.duration, t1: Math.min(1, clip.goal + 3 / clip.duration) }];
+}
 let activeScene: T.Object3D | null = null;
 const updateWorld = T.Object3D.prototype.updateMatrixWorld;
 T.Object3D.prototype.updateMatrixWorld = function(force) {
@@ -17,7 +22,16 @@ T.Object3D.prototype.updateMatrixWorld = function(force) {
   return updateWorld.call(this, force);
 };
 const poses = () => { const out: number[] = []; activeScene?.traverse(o => { if ((o as T.Bone).isBone) out.push(...o.matrixWorld.elements); }); return out; };
+const surfaces = () => {
+  const materials = new Set<T.Material>();
+  activeScene?.traverse(o => { const m = (o as T.Mesh).material; if (m) (Array.isArray(m) ? m : [m]).forEach(x => materials.add(x)); });
+  const ice = [...materials].find(m => m.customProgramCacheKey() === 'khl-ice-reflect-4') as T.MeshStandardMaterial | undefined;
+  const kits = [...materials].filter(m => m.customProgramCacheKey().startsWith('khl-kit-2')) as T.MeshStandardMaterial[];
+  return { ice: ice ? { size: [ice.bumpMap?.image.width, ice.bumpMap?.image.height], shared: ice.bumpMap === ice.roughnessMap,
+    data: ice.bumpMap?.colorSpace === T.NoColorSpace, roughness: ice.roughness, bump: ice.bumpScale } : null,
+    kits: kits.map(m => m.roughness) };
+};
 const root = createRoot(document.getElementById('root')!);
-const mount = () => root.render(<GoalReplay event={event} home={home} away={away} players={r.players} onClose={() => root.render(null)} />);
-(window as unknown as { replayPreview: unknown }).replayPreview = { clip, mount, poses };
+const mount = () => root.render(<GoalReplay motionClip={clip} event={event} home={home} away={away} players={r.players} onClose={() => root.render(null)} />);
+(window as unknown as { replayPreview: unknown }).replayPreview = { clip, mount, poses, surfaces };
 mount();

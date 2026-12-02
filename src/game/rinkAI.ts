@@ -327,8 +327,8 @@ export class RinkAI {
   goalClip(e: GameEvent): ReplayClip | null {
     const te = this.tauOf(e);
     if (te === undefined || !e.player) return null;
-    this.ensure(te + 2.4);
-    const startAt = Math.max(this.frames[0].tau, te - 7), endAt = Math.min(this.lastTau, te + 2.2);
+    this.ensure(te + 3.6);
+    const startAt = Math.max(this.frames[0].tau, te - 7), endAt = Math.min(this.lastTau, te + 3.4);
     const frames = this.frames.filter(f => f.tau >= startAt - 1e-9 && f.tau <= endAt + 1e-9);
     const at = frames.find(f => f.tau >= te - 1e-9) ?? frames.at(-1)!;
     const duration = Math.max(0.5, endAt - startAt), norm = (t: number) => clamp((t - startAt) / duration, 0, 1);

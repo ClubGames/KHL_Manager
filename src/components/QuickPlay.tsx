@@ -42,6 +42,7 @@ export function QuickPlay({ kind, onClose }: { kind: QuickKind; onClose: () => v
   const [tab, setTab] = useState<'mine' | 'theirs'>('mine');
   /** the manager's side: home shoots first in the shootout */
   const [side, setSide] = useState<0 | 1>(0);
+  const [spectator, setSpectator] = useState(false);
   const [uniforms, setUniforms] = useState<MatchUniforms | undefined>();
   const [shooters, setShooters] = useState<string[]>([]);
   const [game, setGame] = useState<{ built: Built; n: number } | null>(null);
@@ -76,7 +77,7 @@ export function QuickPlay({ kind, onClose }: { kind: QuickKind; onClose: () => v
     const { built } = game;
     return (
       <PlayMatchCore key={game.n} sim={built.sim} H={dressedTeam(built.H, uniforms?.home)} A={dressedTeam(built.A, uniforms?.away)} P={built.P} userIdx={built.userIdx} onDone={() => setGame(null)}
-        standalone={{ kind, onAgain: start, onQuit: () => setGame(null) }} outro={kind === 'match' ? {} : null} />
+        spectator={kind === 'match' && spectator} standalone={{ kind, onAgain: start, onQuit: () => setGame(null) }} outro={kind === 'match' ? {} : null} />
     );
   }
 
@@ -97,22 +98,32 @@ export function QuickPlay({ kind, onClose }: { kind: QuickKind; onClose: () => v
         <p className="text-sm text-muted mb-4 max-w-3xl">
           {kind === 'so'
             ? 'Вы бьёте за свой клуб — один на один с вратарём, от центральной линии. Вратари и бьющие соперника — за компьютером. По три броска, при равенстве — по одному до первого промаха.'
-            : 'Целый матч между любыми двумя клубами из установленных модов — вы управляете хоккеистом своей команды. Результат никуда не записывается.'}
+            : spectator ? 'Целый матч между двумя клубами из установленных модов — обе команды играют сами. Результат никуда не записывается.' : 'Целый матч между любыми двумя клубами из установленных модов — вы управляете хоккеистом своей команды. Результат никуда не записывается.'}
         </p>
+
+        {kind === 'match' && <fieldset className="mb-4 flex flex-wrap gap-2" data-quick-control>
+          <legend className="text-xs text-muted mb-1">Кто играет</legend>
+          {([false, true] as const).map(watch => <button key={String(watch)} type="button" aria-pressed={spectator === watch}
+            onClick={() => setSpectator(watch)} data-quick-spectator={String(watch)}
+            className={cn('rounded border px-3 py-2 text-sm', spectator === watch ? 'border-ice bg-ice/15 text-ice' : 'border-line text-muted')}>
+            {watch ? 'Боты против ботов' : 'Игрок против бота'}
+          </button>)}
+          {spectator && <p className="w-full text-xs text-muted">Обе команды под управлением ИИ. Вы смотрите матч в 2D/3D, меняете камеру, ставите паузу и смотрите повторы.</p>}
+        </fieldset>}
 
         <div className="grid grid-cols-2 gap-2 sm:gap-3 mb-3">
           <button type="button" className={cn('text-left rounded-md', tab === 'mine' && 'ring-2 ring-ice')} onClick={() => setTab('mine')} data-quick-tab="mine">
-            <ClubCard title="Ваш клуб" pack={mine} ready={!!mine} mine side={side} />
+            <ClubCard title={spectator ? 'Команда 1' : 'Ваш клуб'} pack={mine} ready={!!mine} mine side={side} />
           </button>
           <button type="button" className={cn('text-left rounded-md', tab === 'theirs' && 'ring-2 ring-ice')} onClick={() => setTab('theirs')} data-quick-tab="theirs">
-            <ClubCard title="Соперник" pack={theirs} ready={!!theirs} side={1 - side} />
+            <ClubCard title={spectator ? 'Команда 2' : 'Соперник'} pack={theirs} ready={!!theirs} side={1 - side} />
           </button>
         </div>
 
         <div className="mb-3" data-quick-picker={tab}>
           {tab === 'mine'
-            ? <ClubPicker key="mine" title="Ваш клуб" entries={entries} pack={mine} onPick={pickMine} />
-            : <ClubPicker key="theirs" title="Соперник" entries={entries} pack={theirs} onPick={pickTheirs} />}
+            ? <ClubPicker key="mine" title={spectator ? 'Команда 1' : 'Ваш клуб'} entries={entries} pack={mine} onPick={pickMine} />
+            : <ClubPicker key="theirs" title={spectator ? 'Команда 2' : 'Соперник'} entries={entries} pack={theirs} onPick={pickTheirs} />}
         </div>
 
         <div className="flex flex-wrap items-center gap-3 mb-3">
@@ -120,7 +131,7 @@ export function QuickPlay({ kind, onClose }: { kind: QuickKind; onClose: () => v
             {([0, 1] as const).map((sd) => (
               <button key={sd} type="button" onClick={() => { setSide(sd); setUniforms(undefined); }} aria-pressed={side === sd}
                 className={cn('px-3 py-1.5', side === sd ? 'bg-ice/15 text-ice' : 'text-muted hover:text-text bg-bg/60')} data-quick-side={sd}>
-                {sd === 0 ? (kind === 'so' ? 'Вы бьёте первыми' : 'Вы дома') : (kind === 'so' ? 'Первым бьёт соперник' : 'Вы в гостях')}
+                {sd === 0 ? (kind === 'so' ? 'Вы бьёте первыми' : spectator ? 'Команда 1 дома' : 'Вы дома') : (kind === 'so' ? 'Первым бьёт соперник' : spectator ? 'Команда 1 в гостях' : 'Вы в гостях')}
               </button>
             ))}
           </div>
@@ -133,7 +144,7 @@ export function QuickPlay({ kind, onClose }: { kind: QuickKind; onClose: () => v
         )}
 
         <Button variant="primary" size="lg" onClick={start} disabled={!mine || !theirs} data-quick-start>
-          <Icon name="play" /> {kind === 'so' ? 'На лёд — к буллитам' : 'На лёд'}
+          <Icon name="play" /> {kind === 'so' ? 'На лёд — к буллитам' : spectator ? 'Смотреть матч ботов' : 'На лёд'}
         </Button>
         {(!mine || !theirs) && <span className="ml-3 text-xs text-muted">{!mine ? 'Выберите свой клуб' : 'Выберите соперника'}</span>}
       </div>
