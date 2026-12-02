@@ -132,14 +132,18 @@ export class LiveMotion implements LiveMotionLike {
 export function faceoffReadiness(frame: LiveFrame, id: string, speed: number): number {
   if (!frame.faceoff) return 0;
   const dot = toWorld(frame.dot ?? frame.puck);
-  const eligible = frame.skaters.filter(p => !p.goalie && !p.box && !p.hop && !(p.fall && p.fall > .05));
-  const me = eligible.find(p => p.id === id);
-  if (!me) return 0;
+  const eligible = (p: LiveFrame['skaters'][number]) => !p.goalie && !p.box && !p.hop && !(p.fall && p.fall > .05);
+  const me = frame.skaters.find(p => p.id === id);
+  if (!me || !eligible(me)) return 0;
   const distance = (p: typeof me) => { const w = toWorld(p.pos); return Math.hypot(w.x - dot.x, w.z - dot.z); };
-  const near = eligible.filter(p => p.side === me.side).sort((a, b) => distance(a) - distance(b) || a.id.localeCompare(b.id))[0];
-  if (near !== me) return 0;
+  const mine = distance(me);
+  for (const p of frame.skaters) {
+    if (p === me || p.side !== me.side || !eligible(p)) continue;
+    const d = distance(p);
+    if (d < mine || (d === mine && p.id.localeCompare(me.id) < 0)) return 0;
+  }
   const smooth = (t: number) => { const u = Math.max(0, Math.min(1, t)); return u * u * (3 - 2 * u); };
-  return (1 - smooth((distance(me) - 1.1) / .6)) * (1 - smooth((speed - .35) / 1.15));
+  return (1 - smooth((mine - 1.1) / .6)) * (1 - smooth((speed - .35) / 1.15));
 }
 
 /** World velocity (m/s along the ice) of the puck at `tau`, from the frames around it. */

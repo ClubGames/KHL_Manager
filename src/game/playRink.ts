@@ -3297,8 +3297,10 @@ export class PlayRink {
     if (idle && !a.goalie) { const gliding = coast(a.vx, a.vy, dt); dvx = gliding.dvx; dvy = gliding.dvy; }
     else if (idle) { dvx = -a.vx * Math.min(1, 0.9 * dt); dvy = -a.vy * Math.min(1, 0.9 * dt); }
     else {
-      // skates, not wheels: an explosive start, arcs at speed (no right angles), a hard stop to go back (skating.ts)
-      const st = steer(a.vx, a.vy, wx, wy, dt, { acc, plain: a.goalie, grip: a.manual ? 1.9 : 1.8, scrub: 0.9 });
+      // Preserve momentum on ordinary arcs instead of almost fully braking into
+      // every new input direction. Opposing input still owns the hard stop;
+      // top speed, fatigue and acceleration stay unchanged for both human/AI.
+      const st = steer(a.vx, a.vy, wx, wy, dt, { acc, plain: a.goalie, grip: a.manual ? 1.9 : 1.8, scrub: 0.72 });
       dvx = st.dvx; dvy = st.dvy;
     }
     a.vx += dvx; a.vy += dvy;
@@ -4348,6 +4350,19 @@ export class PlayRink {
       const g = this.goalieOf(s);
       if (!g || g.stun > 0) continue;
       if (shot && shot.side !== s) {
+        // The keeper can move into a precomputed scoring trajectory after
+        // release. Resolve the swept body contact before trusting that outcome:
+        // a goal must pass AROUND him, not through his torso/pads.
+        if (shot.outcome === 'goal' && p.x !== ox) {
+          const u = (g.x - ox) / (p.x - ox);
+          if (u >= 0 && u <= 1) {
+            const y = oy + (p.y - oy) * u, h = oh + (p.h - oh) * u;
+            if (Math.abs(y - g.y) < .38 && h < .85) {
+              p.x = g.x; p.y = y; p.h = h;
+              shot.outcome = 'save'; this.save(g, shot); return;
+            }
+          }
+        }
         if (shot.outcome !== 'save') continue;
         // (where the puck meets him: at his body's line, not 0.7 m out in front of it — the save used to be made
         // before the puck got to him, and the puck jumped into his glove)

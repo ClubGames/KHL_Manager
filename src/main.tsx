@@ -1,3 +1,4 @@
+import { FpsOverlay } from './components/FpsOverlay';
 import "./polyfills";
 import { Component, type ErrorInfo, type ReactNode, StrictMode, useEffect } from "react";
 import { createRoot } from "react-dom/client";
@@ -60,7 +61,7 @@ createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <RootErrorBoundary>
       <Mounted>
-        <StartupGate><App /></StartupGate>
+        <StartupGate><App /><FpsOverlay /></StartupGate>
       </Mounted>
     </RootErrorBoundary>
   </StrictMode>

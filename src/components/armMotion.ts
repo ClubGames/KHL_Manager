@@ -3,6 +3,10 @@ import { Quaternion, Vector3 } from 'three';
 /** Presentation state, separate from pose/IK target generation. Rotations are in
  * character space, so changing a parent shoulder does not kick the wrist filter. */
 export class ArmMotion {
+  // Scratch belongs to the controller, not each joint/substep. No references
+  // escape: public results are cloned and persistent state owns its own values.
+  private angularScratch = { delta: new Quaternion(), inverse: new Quaternion(), xyz: new Vector3(), force: new Vector3(), step: new Quaternion(), axis: new Vector3() };
+  private pointForce = new Vector3();
   private at: number | undefined;
   private joints = new Map<string, { q: Quaternion; velocity: Vector3 }>();
   private direction = new Quaternion();
@@ -10,6 +14,15 @@ export class ArmMotion {
   private points = new Map<string, { value: Vector3; velocity: Vector3; target: Vector3 }>();
 
   reset() { this.at = undefined; this.joints.clear(); this.values.clear(); this.points.clear(); }
+
+  /** A planted animation holds its complete constrained pose, not just a prop.
+   * Keep clocks current and discard solver momentum, so releasing it resumes smoothly. */
+  hold(now: number) {
+    this.at = now;
+    this.joints.forEach(s => s.velocity.set(0, 0, 0));
+    this.points.forEach(s => s.velocity.set(0, 0, 0));
+    this.values.forEach(s => { s.velocity = 0; });
+  }
 
   isPaused(now: number | undefined) { return now !== undefined && now === this.at; }
 
@@ -30,18 +43,19 @@ export class ArmMotion {
       return state.q.clone();
     }
     const steps = Math.max(1, Math.ceil(dt * 240 - 1e-9)), h = dt / steps;
+    const { delta, inverse, xyz, force, step, axis } = this.angularScratch;
     const omega = fast ? 30 : 23, speed = fast ? 16 : 10, acceleration = fast ? 160 : 100;
     for (let i = 0; i < steps; i++) {
-      const delta = target.clone().multiply(state.q.clone().invert()).normalize();
+      delta.copy(target).multiply(inverse.copy(state.q).invert()).normalize();
       if (delta.w < 0) delta.set(-delta.x, -delta.y, -delta.z, -delta.w);
-      const xyz = new Vector3(delta.x, delta.y, delta.z), len = xyz.length();
+      xyz.set(delta.x, delta.y, delta.z); const len = xyz.length();
       const error = len > 1e-9 ? xyz.multiplyScalar(2 * Math.atan2(len, delta.w) / len) : xyz;
-      const force = error.multiplyScalar(omega * omega).addScaledVector(state.velocity, -2 * omega);
+      force.copy(error).multiplyScalar(omega * omega).addScaledVector(state.velocity, -2 * omega);
       if (force.length() > acceleration) force.setLength(acceleration);
       state.velocity.addScaledVector(force, h);
       if (state.velocity.length() > speed) state.velocity.setLength(speed);
       const angle = state.velocity.length() * h;
-      if (angle > 1e-10) state.q.premultiply(new Quaternion().setFromAxisAngle(state.velocity.clone().normalize(), angle)).normalize();
+      if (angle > 1e-10) state.q.premultiply(step.setFromAxisAngle(axis.copy(state.velocity).normalize(), angle)).normalize();
     }
     return state.q.clone();
   }
@@ -58,8 +72,9 @@ export class ArmMotion {
     if (feed.length() > 4.5) feed.setLength(4.5);
     if (dt !== 0) state.target.copy(target);
     const steps = Math.max(1, Math.ceil(Math.max(0, dt) * 240 - 1e-9)), h = Math.max(0, dt) / steps;
+    const force = this.pointForce;
     for (let i = 0; i < steps; i++) {
-      const force = target.clone().sub(state.value).multiplyScalar(1444).addScaledVector(state.velocity, -76).addScaledVector(feed, 76 * .25);
+      force.copy(target).sub(state.value).multiplyScalar(1444).addScaledVector(state.velocity, -76).addScaledVector(feed, 76 * .25);
       if (force.length() > 60) force.setLength(60);
       state.velocity.addScaledVector(force, h);
       if (state.velocity.length() > 4.5) state.velocity.setLength(4.5);

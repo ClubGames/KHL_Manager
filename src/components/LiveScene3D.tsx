@@ -1,3 +1,5 @@
+import { SkateTracks } from './skateTracks';
+import { countRenderedFrame } from './frameStats';
 import { drawTechnique } from './stickGrip';
 import { liveReception } from './stickReception';
 import { uniformCacheKey } from '../game/uniforms';
@@ -216,6 +218,8 @@ export function LiveScene3D(props: Props) {
       const puckShadow = new T.Mesh(shadowGeo, propMats.puckShadow); puckShadow.rotation.x = -Math.PI / 2; scene.add(puckShadow);
       const trailGeo = new T.BufferGeometry().setFromPoints(Array.from({ length: 14 }, () => new T.Vector3())); geometries.push(trailGeo);
       const trail = new T.Line(trailGeo, propMats.trail); trail.frustumCulled = false; scene.add(trail);
+      const tracks = new SkateTracks(); scene.add(tracks.object); releases.push(() => tracks.dispose());
+      const skateContact = new T.Vector3();
       const spray = createIceSpray(scene); releases.push(() => spray.dispose());
       // what fights leave on the ice (sticks, gloves, a helmet) until the play goes on
       const gear = new FightGear(); scene.add(gear.group); releases.push(() => gear.clear());
@@ -1087,10 +1091,10 @@ export function LiveScene3D(props: Props) {
           let reach: T.Vector3 | null = null, reachWeight = 0;
           const near = Math.hypot(local.x + .3 * hand, local.z - .85);
           if (p.move === 'reach' && pw.y < .4 && local.z > .2 && Math.hypot(local.x, local.z) < 2.8) reach = local.clone();
-          // the centres battling for the dropped puck: both blades on it, fighting
-          const battle = faceoff > .5 && pw.y < .06 && local.z > 0 && Math.hypot(local.x, local.z) < 1.9;
-          if (battle) { reach = local.clone().add(new T.Vector3(Math.sin(tau * 29 + a.phase) * .12, 0, Math.sin(tau * 23) * .06)); reachWeight = 1; carrierW = Math.max(carrierW, 1); }
-          if (!battle && pw.y < .25 && local.z > .1 && local.z < 1.8 && Math.abs(local.x) < 1.3 && near < 1.4 && !(shot !== undefined && shot > 0)) {
+          // Before the drop the draw pose owns the stick. Puck-tracking and
+          // high-frequency procedural offsets used to shake both centres' arms.
+          if (faceoff > .05) reach = null;
+          if (faceoff <= .05 && pw.y < .25 && local.z > .1 && local.z < 1.8 && Math.abs(local.x) < 1.3 && near < 1.4 && !(shot !== undefined && shot > 0)) {
             reachWeight = (f.carrier === p.id ? 1 : .6) * (1 - smooth01((near - .55) / .85));
             carrierW = Math.max(carrierW, reachWeight);
             reach = local.clone();
@@ -1155,6 +1159,9 @@ export function LiveScene3D(props: Props) {
             if (down.a.fallTrack) down.a.fallTrack.y = y;
             down.a.group.updateMatrixWorld(true);
             figure.keepStickOnIce(); // (lowered after the stick was placed: not into the ice with him)
+          }
+          if (!intro && !outro && !down) for (const side of ['L', 'R'] as const) {
+            tracks.sample(figure.root.uuid + side, figure.skateContactWorld(side, skateContact), tau);
           }
           if (carrier && w > 0) { figure.bladeWorld(local); blade = { x: local.x, z: local.z, w }; }
           if (fighter) shedGear(fighter.a, figure, fighter.fp, tau);
@@ -1353,7 +1360,9 @@ export function LiveScene3D(props: Props) {
         camera.updateMatrixWorld();
         // the aim marker always faces the camera (seen from the side the net's plane would hide it)
         if (aimMark.visible) aimMark.quaternion.copy(camera.quaternion);
+        tracks.flush();
         renderer.render(scene, camera);
+        countRenderedFrame(renderer.domElement);
         if (!readyRef) { readyRef = true; setReady(true); if (figuresDone) tickerRef.current.wait = false; }
       };
       const resize = () => {

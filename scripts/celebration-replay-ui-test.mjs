@@ -5,6 +5,8 @@ const errors=[]; const results=[];
 try {
   for(const gesture of ['celKnee','celStick','cel1','auto']){
     const p=await b.newPage({viewport:{width:1280,height:900}});
+    // Remote team logos are not part of this renderer/settings test.
+    await p.route('https://img.khl.ru/**', route => route.abort());
     p.on('pageerror',e=>errors.push(e.message));
     p.on('console',m=>{if(m.type()==='error' && /THREE|shader|WebGLProgram/i.test(m.text()))errors.push(m.text())});
     await p.addInitScript(()=>localStorage.setItem('khl.settings',JSON.stringify({replay3d:true,replayCamera:'auto',replaySpeed:1,replayQuality:'standard',sound:false})));
@@ -18,9 +20,9 @@ try {
     await p.getByRole('button',{name:'Пауза повтора',exact:true}).click();
     const time=await p.evaluate(()=>window.replayPreview.clip.goal+1.5/window.replayPreview.clip.duration);
     const slider=p.getByRole('slider',{name:'Позиция повтора'});
-    await slider.fill(String(Math.round(time*1000))); await p.waitForTimeout(150);
+    await slider.fill(String(Math.round(time*1000))); await p.waitForFunction(t => Math.abs(window.replayPreview.presentedTime() - t) < 1e-7, Math.round(time*1000)/1000);
     const first=await p.evaluate(()=>window.replayPreview.poses());
-    await slider.fill('150');await slider.fill(String(Math.round(time*1000)));await p.waitForTimeout(150);
+    await slider.fill('150');await p.waitForFunction(() => Math.abs(window.replayPreview.presentedTime() - .15) < 1e-7);await slider.fill(String(Math.round(time*1000)));await p.waitForFunction(t => Math.abs(window.replayPreview.presentedTime() - t) < 1e-7, Math.round(time*1000)/1000);
     const again=await p.evaluate(()=>window.replayPreview.poses());
     assert.ok(first.length>100 && first.every((x,i)=>Math.abs(x-again[i])<1e-7),gesture+': seek drift');
     await p.locator('[data-replay-renderer]').screenshot({path:'.cache/celebration-'+gesture+'.png'});

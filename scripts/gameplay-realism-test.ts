@@ -195,4 +195,23 @@ test('only human opponents change difficulty, and a star recognizes an open shoo
   }
   assert.equal(sim.diffOf(sim.skaters(1, false)[0]), 1, 'AI-v-AI remains unchanged');
 });
+test('a scoring trajectory intercepted by a moving goalie resolves at his body, not through it', () => {
+  for (const side of [0, 1]) for (const across of [0, .7]) for (const height of [.25, 1.05]) {
+    const g = new PlayRink({ home, away, players: roster.players, lineups: [home.lineup, away.lineup], userSide: null, kind: 'reg', seed: 1029 });
+    const p = g as any, goalie = p.goalieOf(1 - side), shooter = p.skaters(side, false)[0];
+    for (const a of p.onIce()) if (!a.goalie) Object.assign(a, { x: 30, y: 2 });
+    Object.assign(goalie, { x: side ? 5 : 55, y: 15, stun: 0 });
+    const direction = side ? -1 : 1;
+    const shot = { by: shooter, side, outcome: 'goal', t0: p.tau, from: { x: 30, y: 15 } };
+    Object.assign(p.puck, { carrier: null, shot, x: goalie.x - direction * .1, y: goalie.y + across, h: height, vx: direction * 30, vy: 0, vh: 0, dead: false });
+    let saves = 0;
+    p.save = (keeper: unknown, target: unknown) => {
+      saves++; assert.equal(keeper, goalie); assert.equal(target, shot);
+      assert.equal(p.puck.x, goalie.x); assert.ok(Math.abs(p.puck.y - goalie.y) < .38);
+    };
+    p.puckSub(1 / 120);
+    assert.equal(saves, across === 0 && height < .85 ? 1 : 0);
+    assert.equal(shot.outcome, saves ? 'save' : 'goal');
+  }
+});
 console.log(`\n${passed} gameplay realism tests passed`);

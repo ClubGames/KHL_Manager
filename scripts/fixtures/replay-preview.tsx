@@ -1,5 +1,9 @@
+import { setSettings } from '../../src/game/settings';
+import { countRenderedFrame, readFrameStats } from '../../src/components/frameStats';
 import * as T from 'three';
 import React from 'react';
+import { PlayerFigure } from '../../src/components/playerModel';
+import { FpsOverlay } from '../../src/components/FpsOverlay';
 import { createRoot } from 'react-dom/client';
 import '../../src/index.css';
 import { GoalReplay } from '../../src/components/GoalReplay';
@@ -18,8 +22,15 @@ if (gesture === 'celKnee' || gesture === 'celStick' || gesture === 'cel1') {
 let activeScene: T.Object3D | null = null;
 const updateWorld = T.Object3D.prototype.updateMatrixWorld;
 T.Object3D.prototype.updateMatrixWorld = function(force) {
-  if ((this as T.Scene).isScene) { let bones = 0; this.traverse(o => { if ((o as T.Bone).isBone) bones++; }); if (bones) activeScene = this; }
+  if ((this as T.Scene).isScene) { let bones = 0; this.traverse(o => { if ((o as T.Bone).isBone) bones++; }); if (bones) { activeScene = this; (this as T.Scene).onAfterRender = () => { presentedTime = posedTime / clip.duration; }; } }
   return updateWorld.call(this, force);
+};
+// Await an actually presented pose rather than an arbitrary delay on software WebGL.
+let posedTime = -1, presentedTime = -1;
+const skate = PlayerFigure.prototype.skate;
+PlayerFigure.prototype.skate = function(...args: Parameters<PlayerFigure['skate']>) {
+  posedTime = args[4]?.now ?? posedTime;
+  return skate.apply(this, args);
 };
 const poses = () => { const out: number[] = []; activeScene?.traverse(o => { if ((o as T.Bone).isBone) out.push(...o.matrixWorld.elements); }); return out; };
 const surfaces = () => {
@@ -32,6 +43,6 @@ const surfaces = () => {
     kits: kits.map(m => m.roughness) };
 };
 const root = createRoot(document.getElementById('root')!);
-const mount = () => root.render(<GoalReplay motionClip={clip} event={event} home={home} away={away} players={r.players} onClose={() => root.render(null)} />);
-(window as unknown as { replayPreview: unknown }).replayPreview = { clip, mount, poses, surfaces };
+const mount = () => root.render(<><FpsOverlay /><GoalReplay motionClip={clip} event={event} home={home} away={away} players={r.players} onClose={() => root.render(null)} /></>);
+(window as unknown as { replayPreview: unknown }).replayPreview = { clip, mount, poses, surfaces, setSettings, disabledStats: () => { countRenderedFrame(document.querySelector('canvas')!); return readFrameStats(); }, presentedTime: () => presentedTime, tracks: () => { const t = activeScene?.getObjectByName('Skate tracks') as T.LineSegments | undefined; return t ? { count: t.geometry.drawRange.count, size: t.geometry.attributes.position.count } : null; } };
 mount();

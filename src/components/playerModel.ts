@@ -325,6 +325,7 @@ export class PlayerFigure {
   /** Upright stick work only: falls, goalies and fights have their own contact constraints. */
   private armClearance = false;
   private armMotion = new ArmMotion();
+  private plantedDraw: { since: number; at: number; technique: string } | null = null;
   /** The shoulders have their own clock: arm target generation happens later.
    * Filtering only the wrists still left a one-frame torso snap on possession. */
   private carryMotion = new ArmMotion();
@@ -339,6 +340,7 @@ export class PlayerFigure {
    *  says nothing (it runs along that line) instead of a fixed fallback the elbow jumped to */
   private elbowN: Record<'L' | 'R', T.Vector3 | null> = { L: null, R: null };
   /** a skater's gloves (each on its hand), his helmet and the hair under it (shown with the helmet off) */
+  private skateSteel: Partial<Record<'L' | 'R', T.Mesh>> = {};
   private gloveGrp: Partial<Record<'L' | 'R', T.Group>> = {};
   private gloveModel: Partial<Record<'L' | 'R', SkaterGlove>> = {};
   private gloveMotion = new ArmMotion();
@@ -414,7 +416,7 @@ export class PlayerFigure {
         this.gloveModel[side] = model; this.gloveGrp[side] = model.root; hand.add(model.root);
       }
       const foot = holder('Foot' + side);
-      part(foot, new T.BoxGeometry(.018, .04, .32), steel, 0, -LIFT * .55, .115);
+      this.skateSteel[side] = part(foot, new T.BoxGeometry(.018, .04, .32), steel, 0, -LIFT * .55, .115);
       part(foot, new T.BoxGeometry(.06, .025, .26), black, 0, -LIFT * .2, .115);
       if (kit.goalie) {
         const pads = std(kit.pads ?? '#f2f4f6');
@@ -469,6 +471,7 @@ export class PlayerFigure {
 
   /** Discard filtered presentation motion when scrubbing to an unrelated pose. */
   resetMotion() {
+    this.plantedDraw = null;
     this.armMotion.reset(); this.carryMotion.reset(); this.gloveMotion.reset();
     this.presentedGrip = null; this.presentedElbow = {}; this.gripRegrip = false;
     this.fitClock = this.handClock = undefined; this.lastFit = null; this.fitHeel = null;
@@ -622,6 +625,12 @@ export class PlayerFigure {
   faceWorld(out: T.Vector3): T.Vector3 {
     const h = this.bones.Head;
     return out.set(0, .1, .1).applyQuaternion(this.root.getWorldQuaternion(_pq)).add(h.getWorldPosition(_kv1));
+  }
+  /** Bottom of the actual posed steel mesh, including rig/parent scale and yaw. */
+  skateContactWorld(side: 'L' | 'R', out: T.Vector3): T.Vector3 {
+    const steel = this.skateSteel[side]!;
+    steel.updateWorldMatrix(true, false);
+    return out.set(0, -.02, 0).applyMatrix4(steel.matrixWorld);
   }
   /** World position of the middle of the stick blade (after the pose of this frame). */
   bladeWorld(out: T.Vector3): T.Vector3 { return this.blade.getWorldPosition(out); }
@@ -1347,6 +1356,32 @@ export class PlayerFigure {
     // Do not even regenerate targets while paused: that mutates warm-start / wrist
     // state and can make the first frame after unpausing differ from uninterrupted play.
     if (smoothArms && this.armMotion.isPaused(opts.now)) return;
+    // A fully set centre waits in ONE coordinated body/arm/grip solution.
+    // Re-running the discrete clearance/wrist searches with unchanged targets
+    // makes them alternate branches, even when the physical player is still.
+    const planted = smoothArms && opts.now !== undefined && (opts.faceoff ?? 0) > .995 && amp < .015
+      && shot === undefined && !cheer && !opts.move && !opts.stance && !opts.reach && !opts.threat
+      && !opts.down && !opts.stagger && !opts.pump && !opts.kneel && !opts.walk && !opts.idle
+      && (!opts.gait || Math.max(opts.gait.oneHand, opts.gait.back, Math.abs(opts.gait.shuffle), Math.abs(opts.gait.cross), opts.gait.burst, opts.gait.stop) < .03)
+      && !(opts.receive && opts.receive > .01)
+      && Math.abs(opts.bank ?? 0) < .01 && !opts.check && !opts.poke && !opts.deke && !opts.handle;
+    if (planted) {
+      const now = opts.now!, technique = opts.faceoffTechnique ?? 'forehand', prev = this.plantedDraw;
+      if (!prev || prev.technique !== technique || now < prev.at || now - prev.at > .25) {
+        this.plantedDraw = { since: now, at: now, technique };
+      } else {
+        prev.at = now;
+        // Allow the approach and shoulders to settle before holding anything.
+        if (now - prev.since >= .65) {
+          this.armMotion.hold(now); this.carryMotion.hold(now); this.gloveMotion.hold(now);
+          this.handClock = now;
+          if (this.lastFit) { this.lastFit.at = now; this.lastFit.vel.set(0, 0, 0); }
+          if (this.freeSm) this.freeSm.at = now;
+          for (const sd of ['L', 'R'] as const) if (this.armSm[sd]) this.armSm[sd]!.at = now;
+          return;
+        }
+      }
+    } else this.plantedDraw = null;
     this.reset();
     this.handClock = opts.now;
     const slump = smooth(clamp01(opts.slump ?? 0)), trophy = clamp01(opts.trophy ?? 0), noStick = !!opts.noStick || trophy > 0;

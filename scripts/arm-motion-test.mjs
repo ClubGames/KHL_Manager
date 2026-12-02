@@ -100,6 +100,17 @@ try {
     const released = motion.rotation('arm', target, motion.begin(31 / 30));
     assert.ok(identity.angleTo(released) < .07, 'stored inward velocity must not be released as a snap');
   });
+  test('planted hold preserves the pose, advances the clock and releases without old momentum', () => {
+    const motion = new ArmMotion();
+    motion.rotation('arm', identity, motion.begin(0));
+    const before = motion.rotation('arm', target, motion.begin(.1));
+    motion.hold(10);
+    assert.ok(motion.isPaused(10));
+    const held = motion.rotation('arm', target, motion.begin(10));
+    assert.ok(before.angleTo(held) < 1e-6, 'holding must not reset a pose to the target');
+    const resumed = motion.rotation('arm', target, motion.begin(10 + 1 / 60));
+    assert.ok(before.angleTo(resumed) < .04, 'resume starts at rest rather than releasing stored angular velocity');
+  });
   test('rewinds, large time skips and reset discard stale momentum', () => {
     const motion = new ArmMotion();
     motion.rotation('arm', identity, motion.begin(1));
