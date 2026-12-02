@@ -1,3 +1,4 @@
+import { FaceoffWait } from './faceoffWait';
 import { SkateTracks } from './skateTracks';
 import { countRenderedFrame } from './frameStats';
 import { drawTechnique } from './stickGrip';
@@ -69,6 +70,7 @@ type Actor = {
   /** a fight (fightMotion.ts): the other man, who wins, both men's choreography; where his face is (last picture) */
   fight?: { foe: string; win: boolean; me: FightPlan; them: FightPlan };
   face?: T.Vector3;
+  faceoffWait?: FaceoffWait;
 };
 /** A walk between the ice and a seat: from (fx, fz), through the door in the boards (or over the boards, `hop`). */
 type Trip = { fx: number; fz: number; t0: number; hop: boolean; dur: number; /** through this door in the boards (at a whistle the bench uses its doors) */ door?: { x: number; z: number }; /** entering: the share of the trip spent getting out of the bench */ out?: number;
@@ -967,6 +969,22 @@ export function LiveScene3D(props: Props) {
           a.group.rotation.order = 'YXZ';
           const jumped = Number.isNaN(a.lx) || Math.hypot(w.x - a.lx, w.z - a.lz) > 4;
           const moved = Math.hypot(w.x - b.x, w.z - b.z), speed = moved / .1;
+          const faceoff = a.goalie ? 0 : faceoffReadiness(f, p.id, speed);
+          const settledRole = a.goalie ? 'goalie' : faceoff > .95 ? 'centre' : faceoff < .05 ? 'wing' : '';
+          const waiting = (a.faceoffWait ??= new FaceoffWait()).sample(tau,
+            !!a.figure && !!f.faceoff && !!settledRole && !jumped && !firstFrame && !a.enter && !a.off && !lift
+              && !p.move && !p.fall && !p.stagger && !p.check && !p.poke && !p.deke && !p.hop
+              && !(goal && tau - goal.tau < 5.5),
+            `${f.dot?.x}:${f.dot?.y}:${settledRole}`, w.x, w.z, a.heading, speed);
+          if (waiting && a.figure) {
+            // Hold the ENTIRE presented player, not just two centre gloves.
+            // Re-solving stationary wings was both expensive and unstable.
+            a.group.position.set(waiting.x, 0, waiting.z);
+            a.group.rotation.set(0, waiting.heading, 0); a.heading = waiting.heading;
+            a.lx = w.x; a.lz = w.z;
+            a.figure.holdMotion(tau);
+            continue;
+          }
           if (!jumped) a.phase += Math.hypot(w.x - a.lx, w.z - a.lz) / STRIDE * Math.PI * 2 * (a.gait && !a.goalie ? strideRate(a.gait) : 1);
           a.lx = w.x; a.lz = w.z;
           const facePuck = Math.atan2(-(pw.z - w.z), pw.x - w.x);
@@ -1087,7 +1105,6 @@ export function LiveScene3D(props: Props) {
             if (style) kneel = smooth01((gt - .3) / .35) * (1 - smooth01((gt - 2.4) / .5));
           }
           local.copy(puckWorld); a.figure.root.worldToLocal(local);
-          const faceoff = faceoffReadiness(f, p.id, speed);
           let reach: T.Vector3 | null = null, reachWeight = 0;
           const near = Math.hypot(local.x + .3 * hand, local.z - .85);
           if (p.move === 'reach' && pw.y < .4 && local.z > .2 && Math.hypot(local.x, local.z) < 2.8) reach = local.clone();

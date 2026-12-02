@@ -32,12 +32,14 @@ export function armBend(s: Vector3, hand: Vector3, a: number, b: number, pole: V
     n.copy(transported).multiplyScalar(Math.cos(turn)).addScaledVector(axis.clone().cross(transported), Math.sin(turn)).normalize();
   }
   const tangent = axis.clone().cross(n).normalize(), end = s.clone().addScaledVector(axis, dist);
+  const elbow = new Vector3(), sleeve = new Vector3();
   const penetration = (v: Vector3) => {
-    const elbow = centre.clone().addScaledVector(v, radius);
+    elbow.copy(centre).addScaledVector(v, radius);
+    sleeve.copy(s).lerp(elbow, .55);
     let depth = 0;
     for (const [c, d, r] of caps) {
-      depth = Math.max(depth, r + .045 - segmentGap(s.clone().lerp(elbow, .55), elbow, c, d).distance);
-      depth = Math.max(depth, r + .045 - segmentGap(elbow, end, c, d).distance);
+      depth = Math.max(depth, r + .045 - segmentDistance(sleeve, elbow, c, d));
+      depth = Math.max(depth, r + .045 - segmentDistance(elbow, end, c, d));
     }
     return depth;
   };
@@ -53,21 +55,43 @@ export function armBend(s: Vector3, hand: Vector3, a: number, b: number, pole: V
   return { pole: best, depth };
 }
 
-/** Closest points on two finite segments (including parallel and zero-length segments). */
-export function segmentGap(a: Vector3, b: Vector3, c: Vector3, d: Vector3) {
-  const u = b.clone().sub(a), v = d.clone().sub(c), w = a.clone().sub(c);
-  const uu = u.lengthSq(), vv = v.lengthSq(), uv = u.dot(v), uw = u.dot(w), vw = v.dot(w);
-  const clamp = (x: number) => Math.max(0, Math.min(1, x));
+const clampSegmentParameter = (x: number) => Math.max(0, Math.min(1, x));
+
+/** Scalar closest-segment kernel. Distance-only collision searches allocate
+ * nothing; callers needing a separation vector retain the segmentGap API. */
+function closestSegments(a: Vector3, b: Vector3, c: Vector3, d: Vector3,
+  out?: { s: number; t: number; distance: number; push: Vector3 }) {
+  const ux = b.x - a.x, uy = b.y - a.y, uz = b.z - a.z;
+  const vx = d.x - c.x, vy = d.y - c.y, vz = d.z - c.z;
+  const wx = a.x - c.x, wy = a.y - c.y, wz = a.z - c.z;
+  const uu = ux * ux + uy * uy + uz * uz, vv = vx * vx + vy * vy + vz * vz;
+  const uv = ux * vx + uy * vy + uz * vz, uw = ux * wx + uy * wy + uz * wz, vw = vx * wx + vy * wy + vz * wz;
   let s = 0, t = 0;
-  if (uu < 1e-12) t = vv < 1e-12 ? 0 : clamp(vw / vv);
-  else if (vv < 1e-12) s = clamp(-uw / uu);
+  if (uu < 1e-12) t = vv < 1e-12 ? 0 : clampSegmentParameter(vw / vv);
+  else if (vv < 1e-12) s = clampSegmentParameter(-uw / uu);
   else {
     const den = uu * vv - uv * uv;
-    s = den > 1e-12 ? clamp((uv * vw - uw * vv) / den) : 0;
+    s = den > 1e-12 ? clampSegmentParameter((uv * vw - uw * vv) / den) : 0;
     t = (uv * s + vw) / vv;
-    if (t < 0) { t = 0; s = clamp(-uw / uu); }
-    else if (t > 1) { t = 1; s = clamp((uv - uw) / uu); }
+    if (t < 0) { t = 0; s = clampSegmentParameter(-uw / uu); }
+    else if (t > 1) { t = 1; s = clampSegmentParameter((uv - uw) / uu); }
   }
-  const p = a.clone().addScaledVector(u, s), q = c.clone().addScaledVector(v, t);
-  return { s, t, distance: p.distanceTo(q), push: p.sub(q) };
+  // Match the former vector arithmetic, including degenerate segments.
+  const x = (a.x + ux * s) - (c.x + vx * t);
+  const y = (a.y + uy * s) - (c.y + vy * t);
+  const z = (a.z + uz * s) - (c.z + vz * t);
+  const distance = Math.sqrt(x * x + y * y + z * z);
+  if (out) { out.s = s; out.t = t; out.distance = distance; out.push.set(x, y, z); }
+  return distance;
+}
+
+export function segmentDistance(a: Vector3, b: Vector3, c: Vector3, d: Vector3): number {
+  return closestSegments(a, b, c, d);
+}
+
+/** Closest points on two finite segments (including parallel and zero-length segments). */
+export function segmentGap(a: Vector3, b: Vector3, c: Vector3, d: Vector3) {
+  const out = { s: 0, t: 0, distance: 0, push: new Vector3() };
+  closestSegments(a, b, c, d, out);
+  return out;
 }
