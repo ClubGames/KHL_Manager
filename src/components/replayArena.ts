@@ -133,14 +133,6 @@ function paintIce(ctx: CanvasRenderingContext2D, w: number, h: number, logo?: HT
     ctx.fillStyle = cloud; ctx.fillRect(x - r, y - r, r * 2, r * 2);
   }
   ctx.restore();
-  // skate scratches and snow: very faint, so the ice does not look like plastic
-  const rand = rng(77);
-  ctx.globalAlpha = .05; ctx.strokeStyle = '#7d99a8'; ctx.lineWidth = u;
-  for (let i = 0; i < 900; i++) {
-    const x = rand() * w, y = rand() * h, a = (rand() - .5) * .8 + (rand() < .5 ? 0 : Math.PI), l = (20 + rand() * 90) * u;
-    ctx.beginPath(); ctx.moveTo(x, y); ctx.quadraticCurveTo(x + Math.cos(a) * l * .5 + (rand() - .5) * 20 * u, y + Math.sin(a) * l * .5, x + Math.cos(a) * l, y + Math.sin(a) * l); ctx.stroke();
-  }
-  ctx.globalAlpha = 1;
   const line = (x: number, width: number, color: string) => { ctx.fillStyle = color; ctx.fillRect(X(x) - Math.max(2.5 * u, X(width)) / 2, 0, Math.max(2.5 * u, X(width)), h); };
   const ring = (x: number, y: number, r: number, color: string, width = .05) => { ctx.strokeStyle = color; ctx.lineWidth = Math.max(3 * u, X(width)); ctx.beginPath(); ctx.arc(X(x), Y(y), X(r), 0, Math.PI * 2); ctx.stroke(); };
   const dot = (x: number, y: number, r: number, color: string) => { ctx.fillStyle = color; ctx.beginPath(); ctx.arc(X(x), Y(y), X(r), 0, Math.PI * 2); ctx.fill(); };
@@ -187,20 +179,6 @@ function paintIce(ctx: CanvasRenderingContext2D, w: number, h: number, logo?: HT
   // the referees' crease: a red half circle on the ice in front of the timekeepers (the near side, world +z)
   ctx.strokeStyle = RED; ctx.lineWidth = Math.max(3 * u, X(RINK.lineWidth));
   ctx.beginPath(); ctx.arc(X(HALF_L), Y(RINK.width), X(3), Math.PI, Math.PI * 2); ctx.stroke();
-  // Skates scuff the frozen surface ABOVE the painted markings. Curved cuts
-  // cluster at faceoff spots/creases; cross-rink traffic remains understated.
-  ctx.save(); ctx.lineWidth = .65 * u;
-  const wear = rng(115), wearSpots = [FACEOFF_SPOTS.center, ...FACEOFF_SPOTS.end, ...FACEOFF_SPOTS.neutral];
-  for (let i = 0; i < 1400; i++) {
-    const spot = wearSpots[i % wearSpots.length];
-    const local = i % 3 !== 0;
-    const x = local ? X(spot.x) + (wear() - .5) * X(11) : wear() * w;
-    const y = local ? Y(spot.y) + (wear() - .5) * Y(10) : wear() * h;
-    const radius = (25 + wear() * 95) * u, angle = wear() * Math.PI * 2;
-    ctx.strokeStyle = i % 4 ? 'rgba(92,125,146,.13)' : 'rgba(255,255,255,.32)';
-    ctx.beginPath(); ctx.arc(x, y, radius, angle, angle + .12 + wear() * .65); ctx.stroke();
-  }
-  ctx.restore();
   // the ice gets a little snowy along the boards
   const edge = ctx.createLinearGradient(0, 0, 0, h);
   edge.addColorStop(0, 'rgba(200,214,222,.35)'); edge.addColorStop(.04, 'rgba(200,214,222,0)'); edge.addColorStop(.96, 'rgba(200,214,222,0)'); edge.addColorStop(1, 'rgba(200,214,222,.35)');

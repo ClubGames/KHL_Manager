@@ -235,6 +235,9 @@ export function SettingsPanel({ onClose, scope = 'all', closeLabel = 'Готов
       <Profiles />
 
       <Section tab="match" title="Матч">
+        <Row k="showFps" label="Показывать FPS" hint="Счётчик кадров в секунду: 3D — реальные отрисованные кадры матча/повтора; вне 3D — частота интерфейса. На паузе 3D может не перерисовываться.">
+          <Toggle id="showFps" value={s.showFps} onChange={v => set({ showFps: v })} />
+        </Row>
         <Row k="matchView" label="Матч в 3D" hint="Весь матч в 3D: те же игроки, шайба, смены и вбрасывания, что на 2D-площадке, кадр в кадр. Если устройство не тянет 3D, показывается 2D. Переключается и прямо на площадке.">
           <Choice id="matchView" value={s.matchView} onChange={(v) => set({ matchView: v })} options={[['3d', '3D'], ['2d', '2D']]} />
         </Row>
@@ -382,7 +385,7 @@ export function SettingsPanel({ onClose, scope = 'all', closeLabel = 'Готов
 
 /** The settings each tab holds (its «changed» dot). */
 const TAB_KEYS: Record<SettingsTab, (keyof Settings)[]> = {
-  match: ['matchView', 'matchCamera', 'matchZoom', 'matchMinimap', 'matchIntro', 'matchReplays', 'matchOutro', 'matchSpeed', 'matchRink2d', 'matchAdvice'],
+  match: ['showFps', 'matchView', 'matchCamera', 'matchZoom', 'matchMinimap', 'matchIntro', 'matchReplays', 'matchOutro', 'matchSpeed', 'matchRink2d', 'matchAdvice'],
   play: ['playPeriod', 'playDifficulty', 'playPenaltyClock', 'playAutoSwitch', 'playTouch'],
   controls: ['controls'],
   replays: ['replay3d', 'autoReplay', 'replayQuality', 'replayCamera', 'replaySpeed', 'replayPrewarm', 'videoHeight', 'videoFps', 'videoQuality', 'videoSlowmo', 'videoGraphics'],

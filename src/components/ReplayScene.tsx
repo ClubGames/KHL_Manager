@@ -1,3 +1,5 @@
+import { SkateTracks } from './skateTracks';
+import { countRenderedFrame } from './frameStats';
 import { replayCelebration } from './replayCelebration';
 import { replayReception } from './stickReception';
 import { advanceReplay, goalImpact, replayPoseSteps } from './replayPlayback';
@@ -142,6 +144,8 @@ export function ReplayScene(props: Props) {
       unbind.push(() => canvasNode.removeEventListener('webglcontextlost', lost));
       unbind.push(onCacheRedraw(() => requestDraw()));
       const scene = new T.Scene();
+      const tracks = new SkateTracks(); scene.add(tracks.object); unbind.push(() => tracks.dispose());
+      const skateContact = new T.Vector3();
       const camera = new T.PerspectiveCamera(40, 2, .05, 200);
       const { sun, lamp } = addStageLights(scene, preset.shadow, preset.radius);
       const taken = takeArena(home, away, preset.detail, Math.min(preset.detail === 'hi' ? 16 : 8, renderer.capabilities.getMaxAnisotropy()));
@@ -404,6 +408,7 @@ export function ReplayScene(props: Props) {
         });
         for (const { figure, args: [phase, amp, shot, cheer, bank, reach, w], kind, threat, receive, deke: dk, gait, style, celebration } of poses) {
           figure.skate(phase, amp, shot, cheer, { ...celebration, bank, reach, reachWeight: w >= carrierW - 1e-6 ? w : w * .35, threat, receive, kind, deke: dk, gait, style, now: time * clip.duration });
+          for (const side of ['L', 'R'] as const) tracks.sample(figure.root.uuid + side, figure.skateContactWorld(side, skateContact), time * clip.duration);
         }
         if (!drawFrame) return;
         const attr = trailGeometry.getAttribute('position');
@@ -427,11 +432,13 @@ export function ReplayScene(props: Props) {
         }
         renderReflection();
         arena.view(camera); arena.lights(1); arena.tick(performance.now());
+        tracks.flush();
         renderer.render(scene, camera);
+        if (!exporting) countRenderedFrame(renderer.domElement);
       };
       const renderAt = (time: number, view?: ReplayView) => {
         const steps = replayPoseSteps(posedAt, time, dur, poseSeek !== live.current.seek);
-        if (steps.reset) figures?.forEach(f => f.resetMotion());
+        if (steps.reset) { tracks.clear(); figures?.forEach(f => f.resetMotion()); }
         poseSeek = live.current.seek;
         steps.times.forEach((t, i) => update(t, view, i === steps.times.length - 1));
         posedAt = time;
@@ -475,13 +482,13 @@ export function ReplayScene(props: Props) {
       if (props.exporter) props.exporter.current = {
         begin: (w, h, options) => {
           if (!renderer) return;
-          exporting = true; posedAt = null; renderer.setPixelRatio(1); renderer.setSize(w, h, false);
+          exporting = true; tracks.clear(); posedAt = null; renderer.setPixelRatio(1); renderer.setSize(w, h, false);
           camera.aspect = w / h; camera.updateProjectionMatrix();
           skipReflection = !!options?.fast;
           if (options?.fast) setShadow(Math.min(1024, preset.shadow)); else sizeReflection(w, h);
         },
         frame: (time, view) => { renderAt(time, view); return renderer!.domElement; },
-        end: () => { if (!renderer) return; exporting = false; posedAt = null; skipReflection = false; setShadow(preset.shadow); renderer.setPixelRatio(ratio); resize(); },
+        end: () => { if (!renderer) return; exporting = false; tracks.clear(); posedAt = null; skipReflection = false; setShadow(preset.shadow); renderer.setPixelRatio(ratio); resize(); },
       };
       const exporterRef = props.exporter;
       unbind.push(() => { if (exporterRef) exporterRef.current = null; });

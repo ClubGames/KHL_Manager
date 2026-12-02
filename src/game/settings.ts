@@ -18,6 +18,8 @@ export type Controls = { keys?: Record<string, string[]>; pad?: Record<string, n
 export type Settings = {
   /** 3D goal replays; off = the same episode on the 2D rink (light, works everywhere) */
   replay3d: boolean;
+  /** Device-local performance overlay; off has no sampling loop. */
+  showFps: boolean;
   /** goals that open their replay by themselves in a live match */
   autoReplay: AutoReplay;
   replayQuality: ReplayQualitySetting;
@@ -104,7 +106,7 @@ const coarse = () => typeof matchMedia !== 'undefined' && matchMedia('(pointer: 
 
 export function defaultSettings(): Settings {
   return {
-    replay3d: true, autoReplay: 'all', replayQuality: 'auto', replaySpeed: 1, replayCamera: 'auto', replayPrewarm: true,
+    showFps: false, replay3d: true, autoReplay: 'all', replayQuality: 'auto', replaySpeed: 1, replayCamera: 'auto', replayPrewarm: true,
     videoHeight: coarse() ? 720 : 1080, videoFps: 30, videoSlowmo: true, videoGraphics: true, videoQuality: 'view',
     matchSpeed: 2, matchRink2d: true, matchView: '3d', matchCamera: 'broadcast', matchZoom: 1, matchMinimap: true, matchIntro: true, matchReplays: true, matchOutro: true, matchAdvice: true, simOpenReport: true, simConfirm: true,
     playPeriod: 5, playDifficulty: 'pro', playAutoSwitch: true, playTouch: 'auto', playPenaltyClock: 'period',
@@ -160,7 +162,7 @@ export function sanitizeSettings(raw: unknown): Settings {
     replayCamera: one('replayCamera', CAMS), replayPrewarm: bool('replayPrewarm'),
     videoHeight: one('videoHeight', [720, 1080] as const), videoFps: one('videoFps', [30, 60] as const),
     videoSlowmo: bool('videoSlowmo'), videoGraphics: bool('videoGraphics'), videoQuality: one('videoQuality', ['fast', 'view'] as const),
-    matchSpeed: one('matchSpeed', [1, 2, 4] as const), matchRink2d: bool('matchRink2d'), matchView: one('matchView', ['2d', '3d'] as const), matchCamera: one('matchCamera', ['broadcast', 'high', 'ice', 'end', 'overhead', 'dynamic', 'zone', 'vertical'] as const), matchZoom: one('matchZoom', MATCH_ZOOMS), matchMinimap: bool('matchMinimap'), matchIntro: bool('matchIntro'), matchReplays: bool('matchReplays'), matchOutro: bool('matchOutro'), matchAdvice: bool('matchAdvice'), simOpenReport: bool('simOpenReport'), simConfirm: bool('simConfirm'),
+    showFps: bool('showFps'), matchSpeed: one('matchSpeed', [1, 2, 4] as const), matchRink2d: bool('matchRink2d'), matchView: one('matchView', ['2d', '3d'] as const), matchCamera: one('matchCamera', ['broadcast', 'high', 'ice', 'end', 'overhead', 'dynamic', 'zone', 'vertical'] as const), matchZoom: one('matchZoom', MATCH_ZOOMS), matchMinimap: bool('matchMinimap'), matchIntro: bool('matchIntro'), matchReplays: bool('matchReplays'), matchOutro: bool('matchOutro'), matchAdvice: bool('matchAdvice'), simOpenReport: bool('simOpenReport'), simConfirm: bool('simConfirm'),
     playPeriod: one('playPeriod', [3, 5, 8, 12, 20] as const), playDifficulty: one('playDifficulty', ['rookie', 'pro', 'star'] as const), playAutoSwitch: bool('playAutoSwitch'), playTouch: one('playTouch', ['auto', 'on', 'off'] as const),
     touchSize: one('touchSize', TOUCH_SIZES), touchAlpha: one('touchAlpha', ['faint', 'normal', 'solid'] as const), touchLefty: bool('touchLefty'),
     touchStick: one('touchStick', ['float', 'fixed'] as const), touchSkill: bool('touchSkill'), touchHaptics: bool('touchHaptics'),
