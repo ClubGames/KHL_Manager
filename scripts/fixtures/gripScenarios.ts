@@ -15,11 +15,11 @@ export const GRIP_CYCLE = 4;
 export const GRIP_RELEASE = 1.6;
 /** Same inputs in the visual scene and real-rig acceptance tests. No mock IK. */
 export function gripScenario(mode: GripScenario, hand: 'R' | 'L', t: number,
-  moving = false, faceoffTechnique: 'forehand' | 'backhand' = 'forehand'): Parameters<PlayerFigure['skate']> {
+  moving = false, faceoffTechnique: 'forehand' | 'backhand' = 'forehand', carryPuck = false): Parameters<PlayerFigure['skate']> {
   const sign = hand === 'R' ? 1 : -1;
   const opts: NonNullable<Parameters<PlayerFigure['skate']>[4]> = { now: t };
   let shot: number | undefined;
-  if (mode !== 'carry' && mode !== 'faceoff' && mode !== 'oneHanded') { opts.reach = new Vector3(-.4 * sign, 0, 1); opts.reachWeight = 1; }
+  if ((mode !== 'carry' || carryPuck) && mode !== 'faceoff' && mode !== 'oneHanded') { opts.reach = new Vector3(-.4 * sign, 0, 1); opts.reachWeight = 1; }
   if (mode === 'handling') { opts.handle = Math.sin(t * 2.1); opts.reach!.x = -handledOffset(sign, opts.handle); }
   if (mode === 'protection') { opts.stance = 'protect'; opts.stanceT = 1; opts.threat = new Vector3(1.3 * sign, 0, .4); opts.reach = null; opts.reachWeight = 0; }
   if (mode === 'wrist' || mode === 'snap' || mode === 'slap' || mode === 'pass') {

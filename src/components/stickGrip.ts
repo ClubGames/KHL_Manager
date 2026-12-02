@@ -21,10 +21,10 @@ export type StickGripProfile = {
 };
 /** Reach/safety envelope, NOT the desired gap for every action. */
 export const GRIP_LIMITS = { near: .16, far: .5 } as const;
-const carry: StickGripProfile = { gap: .3, topOffset: [0, 0, 0], topPole: [1, -.6, -.6], lowPole: [-1, -.8, -.3], lowerWrap: 1, guidance: .45, topRoll: 0, lowRoll: 0 };
+const carry: StickGripProfile = { gap: .36, topOffset: [0, 0, 0], topPole: [1, -.6, -.6], lowPole: [-1, -.8, -.3], lowerWrap: 1, guidance: .75, topRoll: 0, lowRoll: 0 };
 export const STICK_GRIPS: Readonly<Record<StickGripType, StickGripProfile>> = {
   carry,
-  stickhandling: { ...carry, topRoll: .045, lowRoll: -.025, gap: .28, lowPole: [-1, -.72, -.36], lowerWrap: .94 },
+  stickhandling: { ...carry, topRoll: .045, lowRoll: -.025, gap: .34, lowPole: [-1, -.72, -.36], lowerWrap: .94 },
   wristShot: { ...carry, topRoll: -.035, lowRoll: .025, gap: .4, guidance: .7, topPole: [1, -.55, -.62], lowPole: [-1, -.68, -.22] },
   snapShot: { ...carry, topRoll: -.025, lowRoll: .02, gap: .4, guidance: .7, topPole: [1, -.56, -.6], lowPole: [-1, -.66, -.24] },
   slapShot: { ...carry, topRoll: .025, lowRoll: -.035, gap: .45, topPole: [1, -.45, -.65], lowPole: [-1, -.55, -.18] },

@@ -180,7 +180,10 @@ const STICK_FIT_RISE = .78, STICK_CLOSE_RISE = .2;
 /** Carry: drop the lower-hand shoulder AND rotate it forward along the shaft.
  * A negative twist retracted that shoulder: IK compensated by standing the stick
  * upright and choking both gloves together instead of using a hockey end grip. */
-const CARRY_BEND = .18, CARRY_TWIST = .4;
+const CARRY_BEND = .22, CARRY_TWIST = .4;
+// Geometric search seed, not the authored inter-palm distance. Changing this
+// with a profile also changes the shaft's reach iterations during releases.
+const STICK_SEARCH_GAP = .30;
 /** From the wrist to the middle of the fist round the shaft (m). */
 const FIST = .07;
 /** how long a glove takes to turn round on the shaft to grip it the other way along (s) */
@@ -780,7 +783,7 @@ export class PlayerFigure {
         const byTop = () => { tT = capT(Math.max(L * .5, Math.min(topMax, pull(tT, sT, .94)))); };
         // Neutral search seed; place() below applies the active profile gap.
         // Pulling about the full loaded gap here destabilises the release fit.
-        const byLow = () => { tT = capT(Math.max(L * .5, Math.min(topMax, pull(tT - STICK_GRIPS.carry.gap, sL, .92) + STICK_GRIPS.carry.gap))); };
+        const byLow = () => { tT = capT(Math.max(L * .5, Math.min(topMax, pull(tT - STICK_SEARCH_GAP, sL, .92) + STICK_SEARCH_GAP))); };
         if (pass < 2) { byLow(); byTop(); } else { byTop(); byLow(); }
       }
       // never stood up straight with the blade on the ice (a wrist shot's drag in by the back skate pulled the knob up
@@ -855,7 +858,7 @@ export class PlayerFigure {
       if (best.lowFree <= 0) return best;
       const retry = () => {
         for (const k of [.9, .84, .78]) {
-          tT = best.top; pull(best.top - STICK_GRIPS.carry.gap, sL, k); settle(3);
+          tT = best.top; pull(best.top - STICK_SEARCH_GAP, sL, k); settle(3);
           const again = place(), rtA = reach(sT);
           const clear = caps.every((c, ci) => near(ci < 2 ? 0 : .12, topMax + .04, c).d > c[2] + .02);
           if (again.lowFree < best.lowFree && rtA.perp < R && clear) { best = again; bestDir = dir.clone(); if (best.lowFree <= 0) break; }
@@ -1506,7 +1509,7 @@ export class PlayerFigure {
       + ot * .06 + vis * .08 + hus * .04 + Math.abs(hdl) * .05 + shove * .05 + prot * .1 + brd * .2 + swp * .12 + cStick * .2 + fgt * .06 - kick * .04
       - fHead * .05 + fTrip * .14 + fKnee * .05 + fHook * .05 + fCross * .04 + fBoard * .06 - fRough * .03
       + gBurst * .08 + gStop * .2 + gBack * .12 + Math.abs(gShuf) * .07 + (sty ? sty.low * .04 * (1 - walk) : 0)
-      + pDir * .08 + tight * .05 + jw * .1 + handIce * .26 + faceoff * .18 + carryLean * .03 + ready * .07
+      + pDir * .08 + tight * .05 + jw * .1 + handIce * .26 + faceoff * .18 + carryLean * .04 + ready * .07
       - stl * idl * .05 + idl * .012 * breath + fid * .02 * Math.max(0, Math.sin(it * .37 + sd * 9));
     // Shot profile: load (stick back, shoulders closed), whip through the puck, follow through.
     const s = shot === undefined ? -9 : shot;
@@ -1519,8 +1522,10 @@ export class PlayerFigure {
     // back skate is on the forehand side, −x; a backhand the other way round); `shift` + = toward the front skate
     const receiving = this.armClearance ? smooth(clamp01(opts.receive ?? 0)) * (1 - Math.max(load, follow)) : 0;
     const shotW = kind === 'pass' || kind === 'tip' ? .4 : 1, shift = (-.8 * load + follow) * Math.min(1.15, size) * shotW * (back ? -1 : 1);
+    // Move the shoulder girdle with the working hands rather than widening
+    // only the gloves. The draw uses a larger, eased shift toward the top side.
     this.rig.position.set(.035 * Math.sin(phase) * lerp(amp, .7, walk) * (1 - cheer) * (1 - gStop) + bank * .1 + (opts.deke ?? 0) * .12 + wob * .08 + hip * .12 * m + gShuf * .05
-      + shift * .085 * m + jx * jw * .1 + fid * .045 * sway, LIFT - crouch, -gStop * .06 + jz * jw * .08);
+      + (carryLean * .07 + faceoff * .1) * m + shift * .085 * m + jx * jw * .1 + fid * .045 * sway, LIFT - crouch, -gStop * .06 + jz * jw * .08);
     // a body check turns the lead shoulder (the one away from the stick) into the man; a poke reaches with the top hand
     // Keep the lower shoulder in both arms' working range. Full closed-chest
     // windup shared by wrist/snap/slap retracted it until a two-hand grip became
@@ -1543,7 +1548,7 @@ export class PlayerFigure {
       // standing about: breathing; for the anthem upright
       + idl * .018 * breath - stl * idl * .1
       // both hands on the stick, the blade on the ice: over it (the bottom hand gets down the shaft)
-      + .2 * plain * (1 - walk) * (noStick ? 0 : 1) + faceoff * .65 + ready * .16;
+      + .2 * plain * (1 - walk) * (noStick ? 0 : 1) + faceoff * .65 + carryLean * .1 + ready * .16;
     // Shoulders counter-rotate the stride a little (real skaters swing the upper body against the legs).
     const swing = .07 * lerp(amp, 1.2, walk) * Math.sin(phase) * (1 - load) * (1 - follow) * (1 - cheer) * (1 + 1.6 * hus) * (1 - blk);
     // a stop: the hips (and the legs with them) turned across the way he slides, the shoulders kept square to it
@@ -1649,7 +1654,9 @@ export class PlayerFigure {
       // across the centreline and switching to the far-side elbow solution.
       if (opts.reach) readyBlade.lerp(vec(Math.max(-.6, Math.min(.3, opts.reach.x * m - .22)), 0, Math.max(.6, Math.min(1.1, opts.reach.z - .08))), smooth(reachW));
       carry = mixV(carry, readyBlade, faceoff);
-      carryTop = mixV(carryTop, vec(backDraw ? .1 : .24, .94 - crouch, .22), faceoff);
+      // Keep the upper wrist ahead of the chest. The old rearward cue made
+      // the late contact solver shorten the .44 m draw grip to ~.315 m.
+      carryTop = mixV(carryTop, vec(backDraw ? .1 : .24, .94 - crouch, .4), faceoff);
     }
     if (chk > 0) { carry = mixV(carry, vec(-.38, 0, .62), chk); carryTop = mixV(carryTop, vec(.05, .95 - crouch, .28), chk); }
     if (poke > 0) { carry = mixV(carry, vec(-.25, 0, 1.85), poke); carryTop = mixV(carryTop, vec(.05, .98 - crouch, .78), poke); }
@@ -2126,7 +2133,7 @@ export class PlayerFigure {
       const data: [GripArm, GripArm] = [armData(topSd), armData(lowSd)];
       const best = solveGripContact({ top, dir: direction, gap: lerp(top.clone().sub(palm(lowSd)).dot(direction), this.fitGap, Math.max(planted, this.gripProfile.guidance)),
         planted, choke: t, length: this.stickLength, arms: data, body: caps, obstacles: stickCaps,
-        previous: this.presentedGrip, previousPoles: sides.map(sd => this.presentedElbow[sd]), dt });
+        minimumGap: lerp(GRIP.near, this.fitGap * .85, Math.max(planted, ready)), previous: this.presentedGrip, previousPoles: sides.map(sd => this.presentedElbow[sd]), dt });
       // A returning palm being near the rod is not sufficient: its elbow must
       // also be able to reach the common pose within this frame's speed bounds.
       // Otherwise keep the existing bounded free-arm recovery for another tick.
