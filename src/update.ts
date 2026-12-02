@@ -58,10 +58,11 @@ async function windowsPortable(): Promise<boolean> {
   try { return !!(await window.khlDesktop?.info())?.portable; } catch { return false; }
 }
 
-/** Newest build for this platform, or null (offline, dev server, nothing newer). */
-export async function checkForUpdate(): Promise<UpdateInfo | null> {
+/** Distinguishes a verified current build from an unavailable version source. */
+export type UpdateCheckResult = { status: 'current' | 'unavailable'; info: null } | { status: 'update'; info: UpdateInfo };
+export async function checkUpdateStatus(): Promise<UpdateCheckResult> {
   const current = currentBuild();
-  if (!current) return null;
+  if (!current) return { status: 'unavailable', info: null };
   const p = platform();
   let latest: BuildStamp | null = null;
   let assets: { name?: string; browser_download_url?: string }[] = [];
@@ -75,10 +76,16 @@ export async function checkForUpdate(): Promise<UpdateInfo | null> {
     // Only the release itself is trusted: Pages is updated minutes before the new installers are uploaded.
     latest = parseReleaseStamp(rel?.body);
   }
-  if (!latest || latest.build <= current.build) return null;
-  if (p === 'web') return { current, latest, platform: p, action: 'reload' };
+  if (!latest || !Number.isFinite(latest.build) || latest.build <= 0) return { status: 'unavailable', info: null };
+  if (latest.build <= current.build) return { status: 'current', info: null };
+  if (p === 'web') return { status: 'update', info: { current, latest, platform: p, action: 'reload' } };
   const url = downloadUrl(p, await windowsPortable(), assets);
-  return { current, latest, platform: p, action: 'download', url };
+  return { status: 'update', info: { current, latest, platform: p, action: 'download', url } };
+}
+
+/** Compatibility API for settings and in-game reminders. */
+export async function checkForUpdate(): Promise<UpdateInfo | null> {
+  return (await checkUpdateStatus()).info;
 }
 
 /** The file this app updates from: picked from the release's own files (by kind, not by exact name), so a renamed
@@ -119,16 +126,16 @@ function dismissed(u: UpdateInfo): boolean {
   }
 }
 
-/** Checks a few seconds after start-up and every six hours; `force` re-checks now (the settings button). */
+/** Background reminders every six hours; settings keep their independent manual check. */
 export function useUpdateCheck() {
   const [info, setInfo] = useState<UpdateInfo | null>(null);
   const [hidden, setHidden] = useState(false);
   useEffect(() => {
     let alive = true;
     const run = () => void checkForUpdate().then((u) => { if (alive) { setInfo(u); setHidden(!!u && dismissed(u)); } });
-    const first = setTimeout(run, 4000);
+    // StartupGate already checked before entering the game.
     const every = setInterval(run, RECHECK_MS);
-    return () => { alive = false; clearTimeout(first); clearInterval(every); };
+    return () => { alive = false; clearInterval(every); };
   }, []);
   return {
     info: hidden ? null : info,
