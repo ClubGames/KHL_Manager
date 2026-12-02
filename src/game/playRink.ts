@@ -926,11 +926,18 @@ export class PlayRink {
   goalClip(tau: number): ReplayClip | null {
     const c = this.clips.find(x => Math.abs(x.e.tau - tau) < 1e-6);
     if (!c) return null;
-    if (!c.clip) c.clip = this.buildClip(c.e);
-    return c.clip;
+    // An early preview must not permanently freeze a clip before the user
+    // has selected a celebration. Late gestures may extend the goal stop to 9 s.
+    if (!c.clip && this.tau - c.e.tau >= 9.1) c.clip = this.buildClip(c.e);
+    return c.clip ?? this.buildClip(c.e);
   }
   private buildClip(e: { tau: number; scorer: string; side: Side; kind: ShotKind; release: number; strength: Strength }): ReplayClip | null {
-    const startAt = Math.max(this.frames[0]?.tau ?? 0, e.tau - 7), endAt = Math.min(this.lastTau, e.tau + 2.2);
+    const startAt = Math.max(this.frames[0]?.tau ?? 0, e.tau - 7);
+    const gestureFrames = this.frames.filter(f => f.tau >= e.tau && f.tau <= e.tau + 9);
+    let tail = 3.4;
+    for (const f of gestureFrames) for (const a of f.sk) if (a.id === e.scorer && a.mv?.startsWith('cel'))
+      tail = Math.max(tail, f.tau - e.tau + (1 - a.mt) * CELEB_DUR);
+    const endAt = Math.min(this.lastTau, e.tau + Math.min(9, tail));
     const frames = this.frames.filter((f, i) => f.tau >= startAt - 1e-9 && f.tau <= endAt + 1e-9 && i % 2 === 0);
     if (frames.length < 3) return null;
     const at = frames.find(f => f.tau >= e.tau - 1e-9) ?? frames[frames.length - 1];
@@ -951,8 +958,17 @@ export class PlayRink {
       if (id && id === held) touches[touches.length - 1].t1 = t; else if (id) touches.push({ id, t0: t, t1: t });
       held = id;
     }
+    const celebrations: NonNullable<ReplayClip['celebrations']> = [];
+    for (const f of frames) for (const a of f.sk) {
+      if (f.tau < e.tau || a.id !== e.scorer || !a.mv?.startsWith('cel')) continue;
+      const t0 = norm(f.tau), start = (f.tau - a.mt * CELEB_DUR - startAt) / duration;
+      const last = celebrations.at(-1);
+      if (last && last.id === a.id && last.kind === a.mv && Math.abs(last.start - start) < .01)
+        last.t1 = Math.min(1, t0 + 1 / 30 / duration);
+      else celebrations.push({ id: a.id, kind: a.mv as CelebKind, t0, t1: Math.min(1, t0 + 1 / 30 / duration), start });
+    }
     const labels: Record<ShotKind, string> = { wrist: 'Кистевой бросок', snap: 'Бросок с ходу', slap: 'Щелчок', tip: 'Подставление на пятаке', rebound: 'Добивание', backhand: 'Бросок с неудобной' };
-    return { label: e.strength === 'EN' ? 'Бросок в пустые ворота' : labels[e.kind], duration, release: norm(e.release), goal: norm(e.tau), tracks, puck, scorer: e.scorer, attacking: e.side, bodies: true, dir: ((e.side === 0) !== this.flipped ? 1 : -1) as 1 | -1, touches, shot: e.kind };
+    return { label: e.strength === 'EN' ? 'Бросок в пустые ворота' : labels[e.kind], duration, celebrations, release: norm(e.release), goal: norm(e.tau), tracks, puck, scorer: e.scorer, attacking: e.side, bodies: true, dir: ((e.side === 0) !== this.flipped ? 1 : -1) as 1 | -1, touches, shot: e.kind };
   }
 
   /* ---------------- set-up ---------------- */
@@ -4851,7 +4867,7 @@ export class PlayRink {
     this.frames.push(f);
     if (this.frames.length > FRAMES_KEPT * 60 + 30 && this.frames[0].tau < this.tau - FRAMES_KEPT) {
       // cut the clips of goals before their frames are gone
-      for (const c of this.clips) if (!c.clip && this.tau - c.e.tau > 2.3) c.clip = this.buildClip(c.e);
+      for (const c of this.clips) if (!c.clip && this.tau - c.e.tau > 9.1) c.clip = this.buildClip(c.e);
       this.frames.splice(0, 30);
     }
   }
