@@ -1,5 +1,5 @@
 import { Quaternion, Vector3 } from 'three';
-import { armBend, segmentGap, type Capsule } from './limbClearance';
+import { armBend, segmentGap, segmentDistance, type Capsule } from './limbClearance';
 import { GRIP_LIMITS as GRIP } from './stickGrip';
 
 /** Radians, measured from the forearm into the metacarpal/palm landmark.
@@ -57,7 +57,7 @@ export function fitGripContact(topIn: Vector3, direction: Vector3, gapIn: number
     const d = wrist(side).distanceTo(arms[side].shoulder);
     error = Math.max(error, d - arms[side].max, arms[side].min - d);
   }
-  for (const [a, b, r] of obstacles) error = Math.max(error, r + .025 - segmentGap(base, end, a, b).distance);
+  for (const [a, b, r] of obstacles) error = Math.max(error, r + .025 - segmentDistance(base, end, a, b));
   return { top, low, base, dir, gap, choke, error };
 }
 
@@ -169,8 +169,8 @@ export function solveGripContact(input: ContactInput) {
           const d = data[i], target = targets[i], elbow = elbows[i];
           for (const [a, b, radius] of caps) {
             violation.bend = Math.max(violation.bend,
-              radius + .045 - .055 - segmentGap(d.shoulder.clone().lerp(elbow, .55), elbow, a, b).distance,
-              radius + .045 - .035 - segmentGap(elbow, target, a, b).distance);
+              radius + .045 - .055 - segmentDistance(d.shoulder.clone().lerp(elbow, .55), elbow, a, b),
+              radius + .045 - .035 - segmentDistance(elbow, target, a, b));
           }
           const wristBend = d.offset.angleTo(target.clone().sub(elbow));
           error = Math.max(error, violation.bend, Math.max(0, wristBend - GRIP_WRIST.limit) * .08);

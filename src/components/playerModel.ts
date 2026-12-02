@@ -472,6 +472,17 @@ export class PlayerFigure {
     this.rig.updateMatrixWorld(true);
   }
 
+  /** Keep the complete displayed pose while the live scene holds a settled
+   * stoppage. Advance every motion clock and discard momentum, so the drop
+   * resumes from this pose rather than resetting or integrating stale time. */
+  holdMotion(now: number) {
+    this.armMotion.hold(now); this.carryMotion.hold(now); this.gloveMotion.hold(now);
+    this.handClock = now;
+    if (this.lastFit) { this.lastFit.at = now; this.lastFit.vel.set(0, 0, 0); }
+    if (this.freeSm) this.freeSm.at = now;
+    for (const sd of ['L', 'R'] as const) if (this.armSm[sd]) this.armSm[sd]!.at = now;
+  }
+
   /** Discard filtered presentation motion when scrubbing to an unrelated pose. */
   resetMotion() {
     this.plantedDraw = null;
@@ -1376,11 +1387,7 @@ export class PlayerFigure {
         prev.at = now;
         // Allow the approach and shoulders to settle before holding anything.
         if (now - prev.since >= .65) {
-          this.armMotion.hold(now); this.carryMotion.hold(now); this.gloveMotion.hold(now);
-          this.handClock = now;
-          if (this.lastFit) { this.lastFit.at = now; this.lastFit.vel.set(0, 0, 0); }
-          if (this.freeSm) this.freeSm.at = now;
-          for (const sd of ['L', 'R'] as const) if (this.armSm[sd]) this.armSm[sd]!.at = now;
+          this.holdMotion(now);
           return;
         }
       }
