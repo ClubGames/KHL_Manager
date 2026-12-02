@@ -1,3 +1,5 @@
+import { OpponentPreparation } from './SeasonDesk';
+import { prepareUserOpponent } from '../game/state';
 import { getSettings } from '../game/settings';
 import { recentTeamForm } from '../game/coaching';
 import { useState } from 'react';
@@ -145,6 +147,7 @@ export function Dashboard({ onPlay }: { onPlay: (g: Game) => void }) {
       {s.press && <PressConferencePanel />}
       <DressingRoomPanel />
       <PreseasonPanel />
+      {upcoming && <details className="rounded border border-line p-3"><summary className="cursor-pointer text-sm text-ice">Подготовка к ближайшему сопернику</summary><div className="mt-3"><OpponentPreparation key={upcoming.id} state={s} game={upcoming} onPlan={prepareUserOpponent} /></div></details>}
       {(simNote || inbox.length > 0) && (
         <Panel title={<span className="flex items-center gap-2"><Icon name="bell" /> Входящие ({inbox.length})</span>} right={<Button size="sm" variant="ghost" onClick={() => ui.nav('inbox')}>Все →</Button>} data-dashboard-inbox>
           {simNote && <div className="mb-2 text-xs text-amber" data-sim-note>{simNote}</div>}

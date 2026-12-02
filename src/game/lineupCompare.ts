@@ -228,8 +228,8 @@ export function compareTeamLineups(
     const rIds = rightLineup.F[i] ?? [null, null, null];
     const l = rowStats(lIds, 3, false, P);
     const r = rowStats(rIds, 3, false, P);
-    const lChem = calcForwardChemistry(lIds, P, lt.chemGP).score;
-    const rChem = calcForwardChemistry(rIds, P, rt.chemGP).score;
+    const lChem = calcForwardChemistry(lIds, P, lt.chemGP, lt.chemPractice).score;
+    const rChem = calcForwardChemistry(rIds, P, rt.chemGP, rt.chemPractice).score;
     const edge = +(0.6 * (l.att - r.att) + 0.4 * (l.def - r.def) + (lChem - rChem) * 0.65).toFixed(1);
     return {
       label: `${i + 1}-е звено`,
@@ -257,8 +257,8 @@ export function compareTeamLineups(
     const rIds = rightLineup.D[i] ?? [null, null];
     const l = rowStats(lIds, 2, true, P);
     const r = rowStats(rIds, 2, true, P);
-    const lChem = calcDefenseChemistry(lIds, P, lt.chemGP).score;
-    const rChem = calcDefenseChemistry(rIds, P, rt.chemGP).score;
+    const lChem = calcDefenseChemistry(lIds, P, lt.chemGP, lt.chemPractice).score;
+    const rChem = calcDefenseChemistry(rIds, P, rt.chemGP, rt.chemPractice).score;
     const edge = +(0.4 * (l.att - r.att) + 0.6 * (l.def - r.def) + (lChem - rChem) * 0.65).toFixed(1);
     return {
       label: `${i + 1}-я пара`,

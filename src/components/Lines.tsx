@@ -283,7 +283,7 @@ export function Lines() {
   };
   const Info = ({ ids, chemKind }: { ids: (string | null)[]; chemKind?: 'F' | 'D' }) => {
     const v = lineStats(ids);
-    const chem = chemKind === 'F' ? calcForwardChemistry(ids, P, U.chemGP) : chemKind === 'D' ? calcDefenseChemistry(ids, P, U.chemGP) : null;
+    const chem = chemKind === 'F' ? calcForwardChemistry(ids, P, U.chemGP, U.chemPractice) : chemKind === 'D' ? calcDefenseChemistry(ids, P, U.chemGP, U.chemPractice) : null;
     return v ? (
       <span className="flex items-center gap-1 text-[11px] tabular flex-wrap justify-end">
         {chem && (

@@ -70,7 +70,7 @@ export interface ChemistryBreakdown {
   roles: ArchetypeInfo[];
 }
 
-export function calcForwardChemistry(ids: (string | null)[] | undefined, P: Record<string, Player>, chemGP?: Record<string, number>): ChemistryBreakdown {
+export function calcForwardChemistry(ids: (string | null)[] | undefined, P: Record<string, Player>, chemGP?: Record<string, number>, practice?: Record<string, number>): ChemistryBreakdown {
   const ps = (ids ?? []).map((id) => (id ? P[id] : null)).filter((p): p is Player => !!p && isForward(p));
   if (ps.length < 3) {
     return { score: ps.length === 0 ? 0 : -2, gamesTogether: 0, summary: 'Неполная тройка', roles: ps.map(getArchetype) };
@@ -120,6 +120,8 @@ export function calcForwardChemistry(ids: (string | null)[] | undefined, P: Reco
     notes.push(`${gp} игр вместе`);
   }
 
+  const sessions = key ? Math.max(0, Math.min(12, practice?.[key] ?? 0)) : 0;
+  if (sessions >= 3) { pts += Math.min(1, sessions / 6); notes.push(`тренировок вместе: ${sessions}`); }
   const score = clamp(Math.round(pts), -5, 5);
   return {
     score,
@@ -129,7 +131,7 @@ export function calcForwardChemistry(ids: (string | null)[] | undefined, P: Reco
   };
 }
 
-export function calcDefenseChemistry(ids: (string | null)[] | undefined, P: Record<string, Player>, chemGP?: Record<string, number>): ChemistryBreakdown {
+export function calcDefenseChemistry(ids: (string | null)[] | undefined, P: Record<string, Player>, chemGP?: Record<string, number>, practice?: Record<string, number>): ChemistryBreakdown {
   const ps = (ids ?? []).map((id) => (id ? P[id] : null)).filter((p): p is Player => !!p && isDefense(p));
   if (ps.length < 2) {
     return { score: ps.length === 0 ? 0 : -2, gamesTogether: 0, summary: 'Неполная пара', roles: ps.map(getArchetype) };
@@ -165,6 +167,8 @@ export function calcDefenseChemistry(ids: (string | null)[] | undefined, P: Reco
     notes.push(`${gp} игр вместе`);
   }
 
+  const sessions = key ? Math.max(0, Math.min(12, practice?.[key] ?? 0)) : 0;
+  if (sessions >= 3) { pts += Math.min(1, sessions / 6); notes.push(`тренировок вместе: ${sessions}`); }
   const score = clamp(Math.round(pts), -5, 5);
   return {
     score,
@@ -383,4 +387,23 @@ export const PULL_GOALIE_INFO: Record<PullGoaliePolicy, { label: string; short: 
 
 export function getTeamTactics(team: Pick<Team, 'tactics'> | undefined): TeamTactics {
   return team?.tactics ? { ...defaultTactics(), ...team.tactics } : defaultTactics();
+}
+
+/** Bounded communication benefit for an exact, currently deployed unit only. */
+export function unitUnderstanding(ids: string[], games?: Record<string, number>, practice?: Record<string, number>): number {
+  if (ids.length !== 2 && ids.length !== 3) return 0;
+  const key = unitChemKey(ids);
+  if (!key || new Set(ids).size !== ids.length) return 0;
+  return clamp(((games?.[key] ?? 0) + (practice?.[key] ?? 0) * .5) / 12, 0, 1);
+}
+/** Training does not pretend that a practice session was a competitive game. */
+export function practiceLineup(team: Team, P: Record<string, Player>) {
+  const map = { ...(team.chemPractice ?? {}) };
+  const active: string[] = [];
+  for (const [units, size] of [[team.lineup.F, 3], [team.lineup.D, 2]] as const) for (const ids of units) {
+    const valid = ids.filter((id): id is string => !!id && !!P[id] && team.players.includes(id) && !P[id].injury);
+    if (valid.length !== size || new Set(valid).size !== size) continue;
+    const key = unitChemKey(valid)!; active.push(key); map[key] = Math.min(12, (map[key] ?? 0) + 1);
+  }
+  team.chemPractice = Object.fromEntries(Object.entries(map).sort((a, b) => Number(active.includes(b[0])) - Number(active.includes(a[0])) || b[1] - a[1]).slice(0, 24));
 }

@@ -1,3 +1,6 @@
+import { ChemistryWorkshop, DecisionReviewPanel, OpponentPreparation, TrainingWeekPanel } from './SeasonDesk';
+import { markUserDecision, prepareUserOpponent, setUserTrainingWeek } from '../game/state';
+import { nextUserGame } from '../game/schedule';
 import { useState } from 'react';
 import type { Coach, CoachRole, Team, TeamFocus, TeamIntervention } from '../types';
 import { COACH_PROFILES, COACH_ROLE_LABEL } from '../game/coachData';
@@ -84,15 +87,19 @@ export function Coaching() {
       <Button role="tab" aria-selected={tab === 'preparation'} variant={tab === 'preparation' ? 'ice' : 'secondary'} onClick={() => setTab('preparation')}>Подготовка и раздевалка</Button>
     </div>
     {tab === 'preparation' && <>
+    {nextUserGame(s, t.id) && <OpponentPreparation state={s} game={nextUserGame(s, t.id)!} onPlan={prepareUserOpponent} />}
+    <TrainingWeekPanel state={s} onSave={setUserTrainingWeek} />
+    <ChemistryWorkshop state={s} />
+    <DecisionReviewPanel state={s} onMark={markUserDecision} />
     <Panel title="Командная подготовка" right={<Tag>{TEAM_FOCUS[m.focus].label} · {Math.min(3, m.focusDays)}/3 дн.</Tag>}>
       <div className="grid sm:grid-cols-2 lg:grid-cols-5 gap-2">
         {(Object.entries(TEAM_FOCUS) as [TeamFocus, typeof TEAM_FOCUS[TeamFocus]][]).map(([key, def]) => <button type="button" key={key} aria-pressed={key === m.focus}
-          onClick={() => { if (key !== m.focus) result(setUserTeamFocus(key), `Выбран план «${def.label}». Подготовка начинается заново.`); }}
+          onClick={() => { if (key !== m.focus || t.weeklyTraining) result(setUserTeamFocus(key), `Выбран план «${def.label}». Подготовка начинается заново.`); }}
           className={`rounded border p-3 text-left transition-colors ${key === m.focus ? 'border-ice bg-ice/10' : 'border-line bg-panel2/50 hover:border-muted'}`}>
           <div className="font-display uppercase text-sm">{def.label}</div><p className="text-xs text-muted mt-2">{def.description}</p>
         </button>)}
       </div>
-      <p className="text-xs text-muted mt-3">Бонус нарастает за 3 календарных дня. Смена плана обнуляет подготовку. Восстановление снижает нагрузку сразу при смене дня, но не лечит травмы. Выбранный план сохраняется, пока вы его не измените.</p>
+      <p className="text-xs text-muted mt-3">Бонус нарастает за 3 календарных дня. Смена плана обнуляет подготовку. Восстановление снижает нагрузку сразу при смене дня, но не лечит травмы. Выбранный вручную план выключает недельный автоцикл и сохраняется, пока вы его не измените.</p>
     </Panel>
 
     <Panel title="Работа с раздевалкой" right={<Tag>{m.meetingCooldown > 0 ? `Следующее собрание через ${Math.ceil(m.meetingCooldown)} дн.` : 'Команда готова к разговору'}</Tag>}>

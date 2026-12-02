@@ -33,3 +33,9 @@ export function coachPlanOf(forecheck: ForecheckStyle, style: AttackStyle): Coac
 }
 export const shiftWarning = (energy: number) => energy < .3 ? 'Смена затянулась: точность и реакция заметно хуже. Смените пятёрку при безопасном выходе.'
   : energy < .5 ? 'Пятёрка устала: готовьте смену, не оставляйте шайбу сопернику перед воротами.' : null;
+
+/** Calendar overload limits how fresh a skater can be during a match. Neutral for old/quick-play teams. */
+export function trainingReadiness(load = 0): number {
+  const safe = Number.isFinite(load) ? load : 0;
+  return 1 - .12 * Math.max(0, Math.min(1, (safe - 50) / 50));
+}

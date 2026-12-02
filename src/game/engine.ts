@@ -16,6 +16,7 @@ export interface SimTeam {
   name?: string;
   tactics?: TeamTactics;
   chemGP?: Record<string, number>;
+  chemPractice?: Record<string, number>;
   leadershipBonus?: number;
   roadStreak?: number;
   coaching?: CoachingEffects;
@@ -573,8 +574,8 @@ export class GameSim {
   private lineChemBonus(i: TI, li: number): number {
     const T = this.team(i);
     const L = T.lineup;
-    const cf = calcForwardChemistry(L.F[li], this.P, T.chemGP).score;
-    const cd = calcDefenseChemistry(L.D[li % 3], this.P, T.chemGP).score;
+    const cf = calcForwardChemistry(L.F[li], this.P, T.chemGP, T.chemPractice).score;
+    const cd = calcDefenseChemistry(L.D[li % 3], this.P, T.chemGP, T.chemPractice).score;
     return (0.6 * cf + 0.4 * cd - 0.5) * 0.55;
   }
 
