@@ -3,6 +3,7 @@ import { Component, type ErrorInfo, type ReactNode, StrictMode, useEffect } from
 import { createRoot } from "react-dom/client";
 import "./index.css";
 import App from "./App";
+import { StartupGate } from "./components/StartupGate";
 import { initPlatform } from "./platform";
 import { initGamepadNav } from "./gamepadNav";
 import { installSoundUnlock } from "./components/sound/engine";
@@ -59,7 +60,7 @@ createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <RootErrorBoundary>
       <Mounted>
-        <App />
+        <StartupGate><App /></StartupGate>
       </Mounted>
     </RootErrorBoundary>
   </StrictMode>
