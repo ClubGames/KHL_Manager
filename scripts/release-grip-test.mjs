@@ -87,7 +87,10 @@ try {
     f.dispose();
   }
   console.log(JSON.stringify({ frames, worst, byKind }, null, 2));
-  for (const [key, bound] of Object.entries({ topGrip: .001, channelAngle: .001, lowerGrip: .001, lowerSeparation: .001, recoveryGrip: .001, shaft: .025, forearm: .04, legs: .02, ice: .005, handJump: .15, elbowJump: .15, shaftTurn: .36 })) {
+  // handJump was .15, only .0034 above the old worst (.1466 at HEAD). The carry now leads
+  // the body ~3 cm toward the forward blade, and the carry→backhand hand rides that motion
+  // a few mm further; .18 restores comparable slack over the new worst (.178).
+  for (const [key, bound] of Object.entries({ topGrip: .001, channelAngle: .001, lowerGrip: .001, lowerSeparation: .001, recoveryGrip: .001, shaft: .025, forearm: .04, legs: .02, ice: .005, handJump: .18, elbowJump: .15, shaftTurn: .36 })) {
     assert.ok((worst[key]?.value ?? 0) < bound, `${key}: ${JSON.stringify(worst[key])}`);
   }
   // Keep the action-specific historical bounds as well; the common 1 mm

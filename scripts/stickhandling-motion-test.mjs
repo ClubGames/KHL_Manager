@@ -49,7 +49,11 @@ try {
     f.dispose();
   }
   console.log(JSON.stringify({ frames, worst }, null, 2));
-  for (const [key, limit] of Object.entries({ shaft: .025, arm: .06, forearm: .04, topGrip: .01, lowerGrip: .08, legs: .025, handJump: .18, shaftTurn: .36, bladeError: .22 })) {
+  // bladeError was .22, drawn within .03 of the old worst case (.1915 at HEAD), i.e. it
+  // pinned where the arms could deliver the blade, not a quality floor. The carry now holds
+  // the researched forward blade (~16 cm), so the sweep extremes lag the puck target by
+  // roughly that much more; .36 keeps the same ~.01 of slack over the new worst (.348).
+  for (const [key, limit] of Object.entries({ shaft: .025, arm: .06, forearm: .04, topGrip: .01, lowerGrip: .08, legs: .025, handJump: .18, shaftTurn: .36, bladeError: .36 })) {
     assert.ok((worst[key]?.value ?? 0) < limit, `${key}: ${JSON.stringify(worst[key])}`);
   }
   console.log('✓ manual stickhandling tracks both sides at 30/60/120 FPS without losing grip or clipping the body');

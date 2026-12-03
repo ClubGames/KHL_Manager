@@ -188,6 +188,13 @@ const STICK_FIT_RISE = .78, STICK_CLOSE_RISE = .2;
  * A negative twist retracted that shoulder: IK compensated by standing the stick
  * upright and choking both gloves together instead of using a hockey end grip. */
 const CARRY_BEND = .22, CARRY_TWIST = .4;
+/** With the puck out in front, the torso leans over the working hands: the shoulder girdle
+ * swings toward the blade so both arms keep the end grip (top glove on the knob, the profile
+ * gap) instead of stretching flat and choking the gloves together down the shaft. */
+const CARRY_FWD = .14;
+/** The same carry carries the body over the skates toward the puck (the feet stay planted —
+ * their targets are root-frame) so the arms reach the forward blade without stretching flat. */
+const CARRY_BODY = .03;
 // Geometric search seed, not the authored inter-palm distance. Changing this
 // with a profile also changes the shaft's reach iterations during releases.
 const STICK_SEARCH_GAP = .30;
@@ -1563,7 +1570,7 @@ export class PlayerFigure {
     // Move the shoulder girdle with the working hands rather than widening
     // only the gloves. The draw uses a larger, eased shift toward the top side.
     this.rig.position.set(.035 * Math.sin(phase) * lerp(amp, .7, walk) * (1 - cheer) * (1 - gStop) + bank * .1 + (opts.deke ?? 0) * .12 + wob * .08 + hip * .12 * m + gShuf * .05
-      + (carryLean * .07 + faceoff * .1) * m + shift * .085 * m + jx * jw * .1 + fid * .045 * sway, LIFT - crouch, -gStop * .06 + jz * jw * .08);
+      + (carryLean * .07 + faceoff * .1) * m + shift * .085 * m + jx * jw * .1 + fid * .045 * sway, LIFT - crouch, -gStop * .06 + jz * jw * .08 + carryLean * CARRY_BODY * (1 - Math.max(load, follow)));
     // a body check turns the lead shoulder (the one away from the stick) into the man; a poke reaches with the top hand
     // Keep the lower shoulder in both arms' working range. Full closed-chest
     // windup shared by wrist/snap/slap retracted it until a two-hand grip became
@@ -1595,11 +1602,11 @@ export class PlayerFigure {
       - pDir * tSgn * .4 * tLat * m // (shielding: the hips come round too, the back to the checker)
       + fid * .09 * Math.sin(it * .55 + sd * 6.28 + 1.1) + lk * idl * .08;
     if (hipTurn !== 0) this.turn('Hips', _t1.setFromAxisAngle(Y, hipTurn));
-    this.turn('Abdomen', _q2.setFromAxisAngle(Y, -gSS * gStop * .7).multiply(_t1.setFromAxisAngle(Z, -bank * .45 - (opts.deke ?? 0) * .25 - hip * .35 * m + wob * .2 - Math.sign(jx) * handIce * .42)).multiply(_t2.setFromAxisAngle(X, lean * .55)));
-    this.turn('Torso', _t1.setFromAxisAngle(Y, (twist * .6 + swing) * m).multiply(_t2.setFromAxisAngle(X, lean * .3)).multiply(_q.setFromAxisAngle(Z, -bank * .35 - Math.sign(jx) * handIce * .3 + (carryLean * CARRY_BEND + faceoff * .3 + ready * .25) * m * (1 - walk))));
-    this.turn('Chest', _t1.setFromAxisAngle(Y, (twist * .4 + swing * .6) * m + lk * .22).multiply(_t2.setFromAxisAngle(X, lean * .25)));
+    this.turn('Abdomen', _q2.setFromAxisAngle(Y, -gSS * gStop * .7).multiply(_t1.setFromAxisAngle(Z, -bank * .45 - (opts.deke ?? 0) * .25 - hip * .35 * m + wob * .2 - Math.sign(jx) * handIce * .42)).multiply(_t2.setFromAxisAngle(X, lean * .55 + carryLean * CARRY_FWD * .5 * (1 - walk))));
+    this.turn('Torso', _t1.setFromAxisAngle(Y, (twist * .6 + swing) * m).multiply(_t2.setFromAxisAngle(X, lean * .3 + carryLean * CARRY_FWD * .3 * (1 - walk))).multiply(_q.setFromAxisAngle(Z, -bank * .35 - Math.sign(jx) * handIce * .3 + (carryLean * CARRY_BEND + faceoff * .3 + ready * .25) * m * (1 - walk))));
+    this.turn('Chest', _t1.setFromAxisAngle(Y, (twist * .4 + swing * .6) * m + lk * .22).multiply(_t2.setFromAxisAngle(X, lean * .25 + carryLean * CARRY_FWD * .2 * (1 - walk))));
     // the head stays on the play: it turns back against the shoulders (and sells a deke the other way)
-    this.turn('Neck', _t1.setFromAxisAngle(X, -lean * .8 + slump * .72 - lay * .75 - stl * idl * .1 - fF * .6 + fB * .55 - hitUp * .6).multiply(_t2.setFromAxisAngle(Z, bank * .5 + fS * fSide * .35 + hitTurn * .25)).multiply(_q.setFromAxisAngle(Y, -twist * .55 * m - deke * .4 * m + lk * .6 - hitTurn * .6)));
+    this.turn('Neck', _t1.setFromAxisAngle(X, -lean * .8 - carryLean * CARRY_FWD * .8 * (1 - walk) + slump * .72 - lay * .75 - stl * idl * .1 - fF * .6 + fB * .55 - hitUp * .6).multiply(_t2.setFromAxisAngle(Z, bank * .5 + fS * fSide * .35 + hitTurn * .25)).multiply(_q.setFromAxisAngle(Y, -twist * .55 * m - deke * .4 * m + lk * .6 - hitTurn * .6)));
     this.syncRoot();
     this.root.updateMatrixWorld(true);
     const feet: [T.Vector3, T.Vector3] = [vec(0, 0, 0), vec(0, 0, 0)], yaw: [number, number] = [0, 0];
