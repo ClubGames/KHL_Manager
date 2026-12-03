@@ -1,6 +1,7 @@
 import { FaceoffWait } from './faceoffWait';
 import { SkateTracks } from './skateTracks';
 import { countRenderedFrame } from './frameStats';
+import { createAdaptiveGovernor } from './adaptiveResolution';
 import { drawTechnique } from './stickGrip';
 import { liveReception } from './stickReception';
 import { uniformCacheKey } from '../game/uniforms';
@@ -173,8 +174,10 @@ export function LiveScene3D(props: Props) {
       const preset = replayPreset(quality);
       renderer = acquireRenderer();
       const maxRatio = preset.dpr(window.devicePixelRatio || 1);
-      let ratio = maxRatio;
-      renderer.setPixelRatio(ratio);
+      const desktop = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: fine)').matches && !window.matchMedia('(pointer: coarse)').matches;
+      const floor = desktop ? Math.max(preset.minDpr, Math.min(maxRatio, 1)) : preset.minDpr;
+      const governor = createAdaptiveGovernor(maxRatio, floor, { slow: 45, downCooldown: 2000, fast: 120 });
+      renderer.setPixelRatio(governor.ratio());
       renderer.domElement.setAttribute('aria-label', 'Матч в 3D');
       element.appendChild(renderer.domElement);
       const canvas = renderer.domElement;
@@ -1410,23 +1413,17 @@ export function LiveScene3D(props: Props) {
       const src = live.current.ai;
       src.screenPick = pick;
       unbind.push(() => { if (src.screenPick === pick) src.screenPick = null; });
-      // Adaptive resolution: step down only while frames are really slow for a while, back up with headroom.
-      // Measured against the display's own refresh (a 60 Hz screen never draws faster than 16.7 ms — it used to
-      // never earn its sharpness back after one slow moment, e.g. a rush up the ice), and never below the
-      // screen's native pixels on a desktop (a blurry picture there is worse than a dropped frame).
-      const desktop = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: fine)').matches && !window.matchMedia('(pointer: coarse)').matches;
-      const floor = desktop ? Math.max(preset.minDpr, Math.min(maxRatio, 1)) : preset.minDpr;
-      let slow = 0, fast = 0, prevNow = 0, base = 16.7, lowered = 0;
+      // Adaptive resolution (see adaptiveResolution.ts): step down while frames are really slow; a raised
+      // level must prove it holds the refresh before it is kept — never below the screen's native pixels
+      // on a desktop (a blurry picture there is worse than a dropped frame).
+      let prevNow = 0;
       const tick = (now: number) => {
         if (stopped) return;
         const dt = now - prevNow; prevNow = now;
         try { update(now); } catch (e) { console.error(e); failRef.current(); return; }
-        if (preset.adaptive && dt > 0 && dt < 250) {
-          // the refresh interval: the quickest frames seen (slowly forgiving, a monitor can change)
-          base = Math.min(base * 1.0005, Math.max(4, dt));
-          if (dt > Math.max(base * 1.7, 26)) { slow++; fast = Math.max(0, fast - 2); } else if (dt < base * 1.2) { fast++; slow = Math.max(0, slow - 1); } else { slow = Math.max(0, slow - 1); }
-          if (renderer && slow > 45 && ratio > floor && now - lowered > 2000) { ratio = Math.max(floor, ratio - .15); renderer.setPixelRatio(ratio); resize(); slow = 0; fast = 0; lowered = now; }
-          else if (renderer && fast > 120 && ratio < maxRatio) { ratio = Math.min(maxRatio, ratio + .15); renderer.setPixelRatio(ratio); resize(); fast = 0; }
+        if (preset.adaptive) {
+          const changed = governor.observe(dt, now);
+          if (changed !== null && renderer) { renderer.setPixelRatio(changed); resize(); }
         }
         raf = requestAnimationFrame(tick);
       };

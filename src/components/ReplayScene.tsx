@@ -1,5 +1,6 @@
 import { SkateTracks } from './skateTracks';
 import { countRenderedFrame } from './frameStats';
+import { createAdaptiveGovernor } from './adaptiveResolution';
 import { replayCelebration } from './replayCelebration';
 import { replayReception } from './stickReception';
 import { advanceReplay, goalImpact, replayPoseSteps } from './replayPlayback';
@@ -456,21 +457,19 @@ export function ReplayScene(props: Props) {
       // Never start a blank/mid-animation 3D clip: a failed/slow driver falls back to a playable 2D replay.
       const giveUp = setTimeout(() => { if (!ready) fallback(); }, 30000);
       unbind.push(() => clearTimeout(giveUp));
-      // Frame-time governor for the adaptive resolution (as in the live 3D match): measured against the display's
-      // refresh — a 60 Hz screen never gets under 15 ms and used to stay blurred after one slow moment — and never
-      // below the native pixels on a desktop.
+      // Frame-time governor for the adaptive resolution (shared with the live 3D match — see
+      // adaptiveResolution.ts): never below the native pixels on a desktop.
       const desktop = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: fine)').matches && !window.matchMedia('(pointer: coarse)').matches;
       const floor = desktop ? Math.max(preset.minDpr, Math.min(maxRatio, 1)) : preset.minDpr;
-      let slow = 0, fast = 0, lastFrame = 0, base = 16.7, lowered = 0;
+      const governor = createAdaptiveGovernor(maxRatio, floor, { slow: 30, downCooldown: 1500, fast: 90 });
+      let lastFrame = 0;
       controller.current = (time: number) => {
         const now = performance.now(), dt = now - lastFrame; lastFrame = now;
         if (exporting || !ready) return;
         try { renderAt(time); } catch { fallback(); return; }
-        if (preset.adaptive && dt > 0 && dt < 250) {
-          base = Math.min(base * 1.0005, Math.max(4, dt));
-          if (dt > Math.max(base * 1.7, 26)) { slow++; fast = Math.max(0, fast - 2); } else if (dt < base * 1.2) { fast++; slow = Math.max(0, slow - 1); } else { slow = Math.max(0, slow - 1); }
-          if (renderer && slow > 30 && ratio > floor && now - lowered > 1500) { ratio = Math.max(floor, ratio - .15); renderer.setPixelRatio(ratio); resize(); slow = 0; fast = 0; lowered = now; }
-          else if (renderer && fast > 90 && ratio < maxRatio) { ratio = Math.min(maxRatio, ratio + .15); renderer.setPixelRatio(ratio); resize(); fast = 0; }
+        if (preset.adaptive) {
+          const changed = governor.observe(dt, now);
+          if (changed !== null && renderer) { ratio = changed; renderer.setPixelRatio(ratio); resize(); }
         }
       };
       // Offline frames for the MP4 export: fixed size, exact time and camera, no adaptive resolution.
