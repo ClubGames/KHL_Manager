@@ -46,11 +46,15 @@ export function shaftGeometry(L: number): T.BufferGeometry {
   ];
   const sec0 = section(1), N = sec0.length;
   const pos: number[] = [], nor: number[] = [], idx: number[] = [];
-  rings.forEach(([y, k]) => {
+  // Ring y's and the unbent sections: shaftRayHit rebuilds the posed cross-section from these.
+  const ringY = new Float32Array(rings.length), ringPoly = new Float32Array(rings.length * N * 2);
+  rings.forEach(([y, k], r) => {
     const sec = section(k);
+    ringY[r] = y;
     for (let i = 0; i < N; i++) {
       const [x, z] = sec[i];
       pos.push(x, y, z);
+      ringPoly[(r * N + i) * 2] = x; ringPoly[(r * N + i) * 2 + 1] = z;
       const [x0, z0] = sec0[i], l = Math.hypot(x0 / (SHAFT.w / 2), z0 / (SHAFT.d / 2)) || 1;
       nor.push(x0 / (SHAFT.w / 2) / l, 0, z0 / (SHAFT.d / 2) / l);
     }
@@ -75,7 +79,125 @@ export function shaftGeometry(L: number): T.BufferGeometry {
   g.setAttribute('normal', new T.Float32BufferAttribute(nor, 3));
   g.setIndex(idx);
   g.computeVertexNormals();
+  g.userData.shaft = { y: ringY, poly: ringPoly, n: N };
   return g;
+}
+
+type ShaftRings = { y: Float32Array; poly: Float32Array; n: number };
+
+const _srInv = new T.Matrix4(), _srO = new T.Vector3(), _srD = new T.Vector3();
+const _srRC = new T.Raycaster();
+const _srP = new T.Vector3(), _srN = new T.Vector3();
+const _srHit = { point: _srP, face: { normal: _srN } };
+
+function srRaycast(shaft: T.Mesh, origin: T.Vector3, dir: T.Vector3, far: number) {
+  _srRC.set(origin, dir); _srRC.near = 0; _srRC.far = far;
+  const h = _srRC.intersectObject(shaft, false)[0];
+  return h && h.face ? { point: h.point, face: h.face } : null;
+}
+
+/** Per-geometry ring centroids for shaftRayHit, keyed on the position array: clones get
+ *  their own arrays (geometry.copy clones attributes) even though geometry.userData is
+ *  shared, so a shared-object cache would cross-contaminate differently bent sticks. */
+const _shaftCentroids = new WeakMap<Float32Array, Float64Array>();
+/** bend() rewrites the ring vertices in place — drop the derived centroid cache. */
+export function invalidateShaftCentroid(geometry: T.BufferGeometry) {
+  const pos = geometry.getAttribute('position');
+  if (pos) _shaftCentroids.delete(pos.array as Float32Array);
+}
+
+/**
+ * The glove's ray at the shaft (built perpendicular to its axis) meets the side wall analytically: in
+ * shaft-local space it lies in one horizontal plane, where a ring gap's two triangles cut the section into
+ * two straight spans — a 2-D segment crossing instead of a walk over every triangle. Returns the world point
+ * and the object-space face normal like a Raycaster hit, or null; falls back to the real raycast wherever
+ * the answer would be ambiguous (the caps at the ends, a ray not perpendicular to the axis, or geometry
+ * without the ring table).
+ */
+export function shaftRayHit(shaft: T.Mesh, origin: T.Vector3, dir: T.Vector3, far: number): { point: T.Vector3; face: { normal: T.Vector3 } } | null {
+  const data = shaft.geometry.userData.shaft as ShaftRings | undefined;
+  if (!data || !(data.n > 0) || data.n > 31) return srRaycast(shaft, origin, dir, far);
+  const ys = data.y, poly = data.poly, n = data.n, last = ys.length - 1;
+  _srInv.copy(shaft.matrixWorld).invert();
+  _srO.copy(origin).applyMatrix4(_srInv);
+  _srD.copy(dir).transformDirection(_srInv);
+  if (Math.abs(_srD.y) > 1e-6) return srRaycast(shaft, origin, dir, far);
+  const y0 = _srO.y;
+  if (y0 <= ys[0] || y0 >= ys[last]) {
+    // Clearly clear of the span no triangle can be reached; at the ends the cap rim decides — ask the raycast.
+    return y0 > ys[0] - 1e-9 && y0 < ys[last] + 1e-9 ? srRaycast(shaft, origin, dir, far) : null;
+  }
+  let i = 0;
+  while (i < last - 1 && y0 >= ys[i + 1]) i++;
+  const span = ys[i + 1] - ys[i];
+  if (!(span > 0) || y0 - ys[i] < 1e-9 || ys[i + 1] - y0 < 1e-9) return srRaycast(shaft, origin, dir, far);
+  const s = (y0 - ys[i]) / span;
+  // The flex translates every vertex of a ring by one vector — the centroid of the ring's vertices is that
+  // offset. Computed once per geometry state (bend() invalidates); summed in vertex order, so the cached
+  // values are bit-identical to scanning on every hit.
+  const pos = shaft.geometry.getAttribute('position').array as Float32Array, yA = ys[i], yB = ys[i + 1];
+  let cen = _shaftCentroids.get(pos);
+  if (!cen) {
+    cen = new Float64Array(ys.length * 3);
+    for (let v = 0; v < pos.length; v += 3) {
+      const vy = pos[v + 1];
+      let r = 0;
+      while (r <= last && ys[r] !== vy) r++;
+      if (r > last) continue;
+      cen[r * 3] += pos[v]; cen[r * 3 + 1] += 1; cen[r * 3 + 2] += pos[v + 2];
+    }
+    for (let r = 0; r <= last; r++) if (cen[r * 3 + 1] > 0) { cen[r * 3] /= cen[r * 3 + 1]; cen[r * 3 + 2] /= cen[r * 3 + 1]; }
+    _shaftCentroids.set(pos, cen);
+  }
+  const c0 = cen[i * 3 + 1], c1 = cen[(i + 1) * 3 + 1];
+  if (!c0 || !c1) return srRaycast(shaft, origin, dir, far);
+  const t0x = cen[i * 3], t0z = cen[i * 3 + 2], t1x = cen[(i + 1) * 3], t1z = cen[(i + 1) * 3 + 2];
+  const ox = _srO.x, oz = _srO.z, dx = _srD.x, dz = _srD.z;
+  let best = Infinity, bestJ = 0, bestSeg = 0;
+  for (let j = 0; j < n; j++) {
+    const j2 = j + 1 === n ? 0 : j + 1;
+    const aX = poly[(i * n + j) * 2] + t0x, aZ = poly[(i * n + j) * 2 + 1] + t0z;
+    const bX = poly[(i * n + j2) * 2] + t0x, bZ = poly[(i * n + j2) * 2 + 1] + t0z;
+    const cX = poly[((i + 1) * n + j) * 2] + t1x, cZ = poly[((i + 1) * n + j) * 2 + 1] + t1z;
+    const dX = poly[((i + 1) * n + j2) * 2] + t1x, dZ = poly[((i + 1) * n + j2) * 2 + 1] + t1z;
+    // The quad's two triangles cut by y0: [a·c-edge … diagonal] and [diagonal … b·d-edge].
+    const qX = (1 - s) * bX + s * cX, qZ = (1 - s) * bZ + s * cZ;
+    const p1x = (1 - s) * aX + s * cX, p1z = (1 - s) * aZ + s * cZ;
+    const p2x = (1 - s) * bX + s * dX, p2z = (1 - s) * bZ + s * dZ;
+    for (let seg = 0; seg < 2; seg++) {
+      const x0 = seg ? qX : p1x, z0 = seg ? qZ : p1z;
+      const x1 = seg ? p2x : qX, z1 = seg ? p2z : qZ;
+      const ex = x1 - x0, ez = z1 - z0;
+      const den = dx * ez - dz * ex;
+      if (den === 0) continue;
+      const wx = x0 - ox, wz = z0 - oz;
+      const t = (wx * ez - wz * ex) / den;
+      if (!(t > 0) || t >= best || t > far) continue;
+      const u = (wx * dz - wz * dx) / den;
+      if (u < 0 || u > 1) continue;
+      best = t; bestJ = j; bestSeg = seg + 1;
+    }
+  }
+  if (best === Infinity) return null;
+  // The flat normal of the span that was hit (the caller turns it to face the ray outward).
+  const j = bestJ, j2 = j + 1 === n ? 0 : j + 1;
+  const aX = poly[(i * n + j) * 2] + t0x, aZ = poly[(i * n + j) * 2 + 1] + t0z;
+  const bX = poly[(i * n + j2) * 2] + t0x, bZ = poly[(i * n + j2) * 2 + 1] + t0z;
+  const cX = poly[((i + 1) * n + j) * 2] + t1x, cZ = poly[((i + 1) * n + j) * 2 + 1] + t1z;
+  const dX = poly[((i + 1) * n + j2) * 2] + t1x, dZ = poly[((i + 1) * n + j2) * 2 + 1] + t1z;
+  let nx: number, ny: number, nz: number;
+  if (bestSeg === 1) { // triangle (a, c, b) → (b − c) × (a − c)
+    const ux = bX - cX, uy = yA - yB, uz = bZ - cZ, vx = aX - cX, vy = yA - yB, vz = aZ - cZ;
+    nx = uy * vz - uz * vy; ny = uz * vx - ux * vz; nz = ux * vy - uy * vx;
+  } else {             // triangle (b, c, d) → (d − c) × (b − c)
+    const ux = dX - cX, uz = dZ - cZ, vx = bX - cX, vy = yA - yB, vz = bZ - cZ;
+    nx = -uz * vy; ny = uz * vx - ux * vz; nz = ux * vy;
+  }
+  const len = Math.hypot(nx, ny, nz);
+  if (!len) return srRaycast(shaft, origin, dir, far);
+  _srN.set(nx / len, ny / len, nz / len);
+  _srP.set(ox + best * dx, y0, oz + best * dz).applyMatrix4(shaft.matrixWorld);
+  return _srHit;
 }
 
 /**
@@ -124,7 +246,7 @@ export function bladeGeometry(cup: 1 | -1): T.BufferGeometry {
  */
 export function bakeColors(g: T.BufferGeometry, colors: string[]): T.BufferGeometry {
   const flat = g.index ? g.toNonIndexed() : g;
-  if (flat !== g) g.dispose();
+  if (flat !== g) { flat.userData = g.userData; g.dispose(); }
   if (!flat.getAttribute('normal') || g.index) flat.computeVertexNormals();
   const n = flat.getAttribute('position').count, col = new Float32Array(n * 3), c = new T.Color();
   const groups = flat.groups.length ? flat.groups : [{ start: 0, count: n, materialIndex: 0 }];

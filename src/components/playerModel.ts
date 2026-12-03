@@ -12,7 +12,7 @@ import type { ReleaseKind } from './replayMotion';
 import type { LiveMove, LiveStance } from '../game/rinkPlayback';
 import type { FallKind, FallState } from './fallMotion';
 import { NO_GAIT, type Gait, type SkateStyle } from './skateGait';
-import { BLADE, bakeColors, bladeGeometry, shaftGeometry, stickLook } from './stickModel';
+import { BLADE, bakeColors, bladeGeometry, invalidateShaftCentroid, shaftGeometry, stickLook } from './stickModel';
 import { armBend, segmentGap } from './limbClearance';
 import { ArmMotion } from './armMotion';
 import { solveGripContact, type GripContactFrame, type GripArm } from './gripContact';
@@ -172,6 +172,13 @@ const _up = new T.Vector3();
 const _q = new T.Quaternion(), _wq = new T.Quaternion(), _pq = new T.Quaternion(), _bq = new T.Quaternion();
 const Y = new T.Vector3(0, 1, 0), X = new T.Vector3(1, 0, 0), Z = new T.Vector3(0, 0, 1);
 const _t1 = new T.Quaternion(), _t2 = new T.Quaternion(), _q2 = new T.Quaternion();
+const _dp = new T.Vector3(), _ds = new T.Vector3();
+/** World quaternion from an already-walked matrixWorld — no ancestor re-walk
+ *  (pose code keeps every bone's matrix fresh; see PlayerFigure.syncRoot). */
+function wq(o: T.Object3D, out: T.Quaternion) { o.matrixWorld.decompose(_dp, out, _ds); return out; }
+/** Transient quaternion math inside one pose step: every result is consumed
+ *  before the next use (aim/aimTwist/solveLimb use their own scratches). */
+const _qa = new T.Quaternion(), _qb = new T.Quaternion();
 const LIFT = .06; // skate blade height: the rig stands on its blades
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 /** The steepest a skater's stick is held in both hands with the blade on the ice (the sine of its rise: ~51°) — and how
@@ -218,8 +225,8 @@ function aim(bone: T.Object3D, child: T.Object3D, target: T.Vector3) {
   const from = c.sub(b).normalize(), to = _c.copy(target).sub(b);
   if (to.lengthSq() < 1e-8) return;
   _q.setFromUnitVectors(from, to.normalize());
-  bone.getWorldQuaternion(_wq).premultiply(_q);
-  bone.parent!.getWorldQuaternion(_pq).invert();
+  wq(bone, _wq).premultiply(_q);
+  wq(bone.parent!, _pq).invert();
   bone.quaternion.copy(_pq.multiply(_wq));
   bone.updateMatrixWorld(true);
 }
@@ -235,7 +242,7 @@ function aimTwist(bone: T.Object3D, child: T.Object3D, target: T.Vector3, bend: 
   const d0 = c.sub(b).normalize(), d1 = _c.copy(target).sub(b);
   if (d1.lengthSq() < 1e-8) return;
   d1.normalize();
-  bone.getWorldQuaternion(_wq);
+  wq(bone, _wq);
   const b0 = _f.copy(bendLocal).applyQuaternion(_wq); b0.addScaledVector(d0, -b0.dot(d0));
   const b1 = _g.copy(bend); b1.addScaledVector(d1, -b1.dot(d1));
   if (b0.lengthSq() < 1e-6 || b1.lengthSq() < 1e-6) { aim(bone, child, target); return; }
@@ -244,7 +251,7 @@ function aimTwist(bone: T.Object3D, child: T.Object3D, target: T.Vector3, bend: 
   _m1.makeBasis(d1, b1, _e.crossVectors(d1, b1));
   _q.setFromRotationMatrix(_m1.multiply(_m0.transpose()));
   _wq.premultiply(_q);
-  bone.parent!.getWorldQuaternion(_pq).invert();
+  wq(bone.parent!, _pq).invert();
   bone.quaternion.copy(_pq.multiply(_wq));
   bone.updateMatrixWorld(true);
 }
@@ -493,7 +500,7 @@ export class PlayerFigure {
     this.armReq = []; this.armSm = { L: null, R: null }; this.elbowN = { L: null, R: null };
     this.wrapSign = { L: 0, R: 0 }; this.wrapTurn = { L: null, R: null }; this.wrapRoll = {};
     this.handRelease = { L: 0, R: 0 };
-    this.reset(); this.rig.updateMatrixWorld(true);
+    this.reset(); this.syncRoot(); this.rig.updateMatrixWorld(true);
   }
 
   private reset() { this.restLocal.forEach((q, bone) => bone.quaternion.copy(q)); this.flex = 0; this.fitGap = STICK_GRIPS.carry.gap; this.gripProfile = STICK_GRIPS.carry; this.rig.rotation.set(0, 0, 0); }
@@ -621,8 +628,17 @@ export class PlayerFigure {
     bone.quaternion.copy(this.restLocal.get(bone)!).multiply(_bq);
   }
 
-  private world(v: T.Vector3) { return this.root.localToWorld(v.clone()); }
-  private dirWorld(v: T.Vector3) { return v.clone().applyQuaternion(this.root.getWorldQuaternion(new T.Quaternion())).normalize(); }
+  /** The root's inverse and rotation, cached right after each phase walk: pose code
+   *  then reads world transforms straight from walked matrices — no ancestor re-walk. */
+  private rootInv = new T.Matrix4();
+  private rootQuat = new T.Quaternion();
+  private syncRoot() {
+    this.root.updateWorldMatrix(true, false);
+    this.rootInv.copy(this.root.matrixWorld).invert();
+    this.root.matrixWorld.decompose(_dp, this.rootQuat, _ds);
+  }
+  private world(v: T.Vector3) { return v.clone().applyMatrix4(this.root.matrixWorld); }
+  private dirWorld(v: T.Vector3) { return v.clone().applyQuaternion(this.rootQuat).normalize(); }
 
   private legs(feet: [T.Vector3, T.Vector3], poles: [T.Vector3, T.Vector3], yaw: [number, number], knees?: [T.Vector3, T.Vector3], kneeWeight = 0) {
     (['L', 'R'] as const).forEach((side, i) => {
@@ -630,8 +646,8 @@ export class PlayerFigure {
       solveLimb(b['UpperLeg' + side], b['LowerLeg' + side], b['Foot' + side], this.world(feet[i]), this.dirWorld(poles[i]), knees && this.world(knees[i]), kneeWeight);
       // Keep the blade flat on the ice whatever the shin angle.
       const foot = b['Foot' + side], r = this.restRig.get('Foot' + side)!;
-      _wq.copy(this.root.getWorldQuaternion(new T.Quaternion())).multiply(_q.setFromAxisAngle(Y, yaw[i])).multiply(r.quat);
-      foot.parent!.getWorldQuaternion(_pq).invert(); foot.quaternion.copy(_pq.multiply(_wq)); foot.updateMatrixWorld(true);
+      _wq.copy(this.rootQuat).multiply(_q.setFromAxisAngle(Y, yaw[i])).multiply(r.quat);
+      wq(foot.parent!, _pq).invert(); foot.quaternion.copy(_pq.multiply(_wq)); foot.updateMatrixWorld(true);
     });
   }
 
@@ -669,16 +685,16 @@ export class PlayerFigure {
   /** Places the stick (heel on/near the ice, shaft towards `top`) and returns the two grip points. */
   private stick(heel: T.Vector3, top: T.Vector3, toeSign = 1, xSign = toeSign, solve = false, presented = false) {
     // the blade never into the ice (a man down: his own frame is tipped over, his own 'down' is not the ice's)
-    const tipped = !this.kit.goalie && !this.kit.official && _up.set(0, 1, 0).applyQuaternion(this.root.getWorldQuaternion(_pq)).y < .97;
+    const tipped = !this.kit.goalie && !this.kit.official && _up.set(0, 1, 0).applyQuaternion(this.rootQuat).y < .97;
     if (tipped) {
       const w = this.world(heel);
-      if (w.y < .018) { w.y = .018; heel = this.root.worldToLocal(w); } // (the shaft's own thickness over the ice)
+      if (w.y < .018) { w.y = .018; heel = w.applyMatrix4(this.rootInv); } // (the shaft's own thickness over the ice)
     }
     const dir = top.clone().sub(heel).normalize(), L = this.stickLength;
     // (and the top hand's end of it: the stick lies on the ice, it does not go into it)
     if (tipped) {
       const tw = this.world(heel.clone().addScaledVector(dir, L * .97));
-      if (tw.y < .05) { tw.y = .05; dir.copy(this.root.worldToLocal(tw).sub(heel).normalize()); }
+      if (tw.y < .05) { tw.y = .05; dir.copy(tw.applyMatrix4(this.rootInv).sub(heel).normalize()); }
     }
     let choke = 0;
     // a skater's stick never stands up straight with the blade on the ice (the knob — and the top hand on it — would
@@ -710,11 +726,11 @@ export class PlayerFigure {
     const flat = vec(dir.x, 0, dir.z); if (flat.lengthSq() < 1e-4) flat.set(0, 0, -1); flat.normalize();
     let toe = vec(-flat.z, 0, flat.x); if (toe.z * toeSign < 0 || (Math.abs(toe.z) < .05 && toe.x * xSign < 0)) toe.negate();
     // (tipped over: the blade flat on the ice — its toe across the shaft in the ice's plane, the same way round)
-    if (tipped) { const upL = _up.set(0, 1, 0).applyQuaternion(this.root.getWorldQuaternion(_pq).invert()), t2 = dir.clone().cross(upL); if (t2.lengthSq() > 1e-4) { t2.normalize(); toe = t2.dot(toe) < 0 ? t2.negate() : t2; } }
+    if (tipped) { const upL = _up.set(0, 1, 0).applyQuaternion(_pq.copy(this.rootQuat).invert()), t2 = dir.clone().cross(upL); if (t2.lengthSq() > 1e-4) { t2.normalize(); toe = t2.dot(toe) < 0 ? t2.negate() : t2; } }
     const half = this.kit.goalie ? .17 : this.stickModel ? BLADE.len / 2 - .01 : .14, bh = this.stickModel ? BLADE.hHeel / 2 : .035;
     this.blade.position.copy(heel).addScaledVector(toe, half);
     // (its middle a blade's height up off the ice — the ice's up, in his frame)
-    const iceUp = tipped ? _up.set(0, 1, 0).applyQuaternion(this.root.getWorldQuaternion(_pq).invert()).clone() : Y;
+    const iceUp = tipped ? _up.set(0, 1, 0).applyQuaternion(_pq.copy(this.rootQuat).invert()).clone() : Y;
     if (!tipped) this.blade.position.y = Math.max(heel.y, 0) + bh;
     else this.blade.position.addScaledVector(iceUp, bh);
     if (this.stickModel) {
@@ -740,8 +756,9 @@ export class PlayerFigure {
    * pointing at it.
    */
   private fitStick(heel: T.Vector3, dir: T.Vector3, topMax: number): { top: number; low: number; lowFree: number } {
+    this.syncRoot();
     this.rig.updateMatrixWorld(true);
-    const P = (n: string) => this.root.worldToLocal(this.bones[n].getWorldPosition(new T.Vector3()));
+    const P = (n: string) => new T.Vector3().setFromMatrixPosition(this.bones[n].matrixWorld).applyMatrix4(this.rootInv);
     const L = this.stickLength, R = this.armLen * .99 + FIST; // (to the fist's middle on the shaft, not the wrist)
     const topSd = this.topSd, lowSd = this.lowSd;
     const sT = P('UpperArm' + topSd), sL = P('UpperArm' + lowSd);
@@ -1022,6 +1039,7 @@ export class PlayerFigure {
       pos.setXYZ(i, r[i * 3] + dirLocal.x * k, y, r[i * 3 + 2] + dirLocal.z * k);
     }
     pos.needsUpdate = true; this.bent = amount;
+    invalidateShaftCentroid(this.shaft.geometry);
   }
 
   private arms(left: T.Vector3, right: T.Vector3, leftPole: T.Vector3, rightPole: T.Vector3) {
@@ -1061,7 +1079,7 @@ export class PlayerFigure {
       this.handRelease[sd] = 0;
       const mine = reqs.filter(r => r.sd === sd).sort((a, b) => b.prio - a.prio);
       if (!mine.length) { this.armSm[sd] = null; continue; }
-      const grip = this.root.worldToLocal(this.bones['Hand' + sd].getWorldPosition(new T.Vector3()));
+      const grip = new T.Vector3().setFromMatrixPosition(this.bones['Hand' + sd].matrixWorld).applyMatrix4(this.rootInv);
       const at = grip.clone(), pole = mine[0].pole.clone().normalize();
       for (const r of mine) { this.handRelease[sd] = 1 - (1 - this.handRelease[sd]) * (1 - r.w); at.lerp(r.at, r.w); pole.lerp(r.pole.clone().normalize(), r.w); }
       const off = at.sub(grip), prev = this.armSm[sd], dt = prev && now !== undefined ? now - prev.at : -1;
@@ -1077,8 +1095,8 @@ export class PlayerFigure {
   private arm(side: 'L' | 'R', target: T.Vector3, pole: T.Vector3, held = false) {
     const b = this.bones, sg = side === 'L' ? 1 : -1;
     if (this.armClearance) {
-      const p = this.root.worldToLocal(target.clone());
-      const P = (n: string) => this.root.worldToLocal(b[n].getWorldPosition(new T.Vector3()));
+      const p = target.clone().applyMatrix4(this.rootInv);
+      const P = (n: string) => new T.Vector3().setFromMatrixPosition(b[n].matrixWorld).applyMatrix4(this.rootInv);
       const chest = P('Chest');
       // Requests (a hook, elbow, fist pump, or the wrist offset behind a grip) can
       // themselves lie inside the jersey. An elbow pole cannot fix an embedded wrist.
@@ -1096,14 +1114,14 @@ export class PlayerFigure {
     }
     // the collarbone goes with the arm: down when the hand is low (the T-pose pad stood up in a peak over a hanging
     // arm), forward when it reaches in front or across the body
-    const tl = this.root.worldToLocal(target.clone()), sh = b['UpperArm' + side].getWorldPosition(_f), shl = this.root.worldToLocal(sh);
+    const tl = target.clone().applyMatrix4(this.rootInv), sh = _f.setFromMatrixPosition(b['UpperArm' + side].matrixWorld), shl = sh.applyMatrix4(this.rootInv);
     const drop = clamp01((shl.y - tl.y) / .55) - clamp01((tl.y - shl.y) / .4) * .8, fwd = clamp01(tl.z / .55) * .7 + clamp01((.12 - sg * tl.x) / .35) * .5;
     this.turn('Shoulder' + side, _t1.setFromAxisAngle(Z, -.34 * drop * sg).multiply(_t2.setFromAxisAngle(Y, -.26 * fwd * sg)));
     b['Shoulder' + side].updateMatrixWorld(true);
     // and out after the hand when it is just out of the arm's reach (the shoulder blade sliding round the ribs: the last
     // few centimetres of a reach come from the shoulder, not a glove stopped short of the stick in mid-air)
     {
-      const cl = b['Shoulder' + side], piv = cl.getWorldPosition(new T.Vector3()), s1 = b['UpperArm' + side].getWorldPosition(new T.Vector3());
+      const cl = b['Shoulder' + side], piv = new T.Vector3().setFromMatrixPosition(cl.matrixWorld), s1 = new T.Vector3().setFromMatrixPosition(b['UpperArm' + side].matrixWorld);
       const short = s1.distanceTo(target) - this.armLen * .995, v = s1.clone().sub(piv), vl = v.length();
       if (short > .003 && vl > .03) {
         const to = target.clone().sub(piv), ax = v.clone().cross(to);
@@ -1112,7 +1130,7 @@ export class PlayerFigure {
     }
     // the elbow's way: the pole, square to the shoulder–hand line — where it runs nearly along that line it says
     // nothing about which way the elbow goes, and the last way it went is kept (blended back in as the pole firms up)
-    const s0 = b['UpperArm' + side].getWorldPosition(new T.Vector3()), along = target.clone().sub(s0).normalize();
+    const s0 = new T.Vector3().setFromMatrixPosition(b['UpperArm' + side].matrixWorld), along = target.clone().sub(s0).normalize();
     const pn = pole.clone().normalize(), perp = pn.clone().addScaledVector(along, -pn.dot(along)), firm = smooth(clamp01((perp.length() - .12) / .4));
     const prevL = this.elbowN[side];
     let use = pole;
@@ -1123,8 +1141,8 @@ export class PlayerFigure {
     if (this.armClearance) use = this.clearArmPole(side, s0, target, use, held);
     solveLimb(b['UpperArm' + side], b['LowerArm' + side], b['Hand' + side], target, use, undefined, 0, this.fold[side]);
     // (kept: the elbow's actual way off the shoulder–hand line, in character space)
-    const e = b['LowerArm' + side].getWorldPosition(new T.Vector3()), n = e.sub(s0); n.addScaledVector(along, -n.dot(along));
-    if (n.lengthSq() > 1e-6) this.elbowN[side] = n.normalize().applyQuaternion(this.root.getWorldQuaternion(new T.Quaternion()).invert());
+    const e = new T.Vector3().setFromMatrixPosition(b['LowerArm' + side].matrixWorld), n = e.sub(s0); n.addScaledVector(along, -n.dot(along));
+    if (n.lengthSq() > 1e-6) this.elbowN[side] = n.normalize().applyQuaternion(this.rootQuat.clone().invert());
   }
 
   /** Prefer clearing the padded torso by turning the elbow, without stretching either bone.
@@ -1132,11 +1150,11 @@ export class PlayerFigure {
    * Search that circle only when the authored pole collides, preferring the smallest change.
    * All distances are character-space metres, so rink rotation/scale do not change the answer. */
   private clearArmPole(side: 'L' | 'R', shoulder: T.Vector3, target: T.Vector3, pole: T.Vector3, held: boolean): T.Vector3 {
-    const P = (n: string) => this.root.worldToLocal(this.bones[n].getWorldPosition(new T.Vector3()));
-    const s = this.root.worldToLocal(shoulder.clone()), h = this.root.worldToLocal(target.clone());
+    const P = (n: string) => new T.Vector3().setFromMatrixPosition(this.bones[n].matrixWorld).applyMatrix4(this.rootInv);
+    const s = shoulder.clone().applyMatrix4(this.rootInv), h = target.clone().applyMatrix4(this.rootInv);
     const e = P('LowerArm' + side), wrist = P('Hand' + side), chest = P('Chest');
     const caps: [T.Vector3, T.Vector3, number][] = [[P('Hips'), chest, .17], [chest, P('Neck'), .15]];
-    const localPole = pole.clone().applyQuaternion(this.root.getWorldQuaternion(new T.Quaternion()).invert());
+    const localPole = pole.clone().applyQuaternion(this.rootQuat.clone().invert());
     const a = s.distanceTo(e), b = e.distanceTo(wrist);
     let best = armBend(s, h, a, b, localPole, caps, this.elbowN[side]);
     // If the requested wrist is unreachable without crossing the ribs (notably a
@@ -1164,12 +1182,13 @@ export class PlayerFigure {
   private updateGloves(now?: number) {
     if (this.kit.goalie || this.kit.official) return;
     this.root.updateWorldMatrix(true, true);
-    const a = this.root.worldToLocal(new T.Vector3(0, -.5, 0).applyMatrix4(this.shaft.matrixWorld));
-    const b = this.root.worldToLocal(new T.Vector3(0, .5, 0).applyMatrix4(this.shaft.matrixWorld));
+    this.syncRoot();
+    const a = new T.Vector3(0, -.5, 0).applyMatrix4(this.shaft.matrixWorld).applyMatrix4(this.rootInv);
+    const b = new T.Vector3(0, .5, 0).applyMatrix4(this.shaft.matrixWorld).applyMatrix4(this.rootInv);
     const dt = this.gloveMotion.begin(now);
     for (const sd of ['L', 'R'] as const) {
       const model = this.gloveModel[sd]; if (!model) continue;
-      const p = this.root.worldToLocal(model.contact.getWorldPosition(new T.Vector3()));
+      const p = new T.Vector3().setFromMatrixPosition(model.contact.matrixWorld).applyMatrix4(this.rootInv);
       const distance = segmentGap(p, p, a, b).distance;
       const on = this.shaft.visible ? 1 - smooth(clamp01((distance - .025) / .1)) : 0;
       const wrap = sd === this.lowSd ? this.gripProfile.lowerWrap : 1;
@@ -1202,7 +1221,7 @@ export class PlayerFigure {
     this.freeSm = now !== undefined ? { at: now, v: free } : null;
     let low = g.low;
     if (free > 0) {
-      const sh = this.root.worldToLocal(this.bones['UpperArm' + lowSd].getWorldPosition(new T.Vector3()));
+      const sh = new T.Vector3().setFromMatrixPosition(this.bones['UpperArm' + lowSd].matrixWorld).applyMatrix4(this.rootInv);
       const rest = sh.add(vec(lowSd === 'L' ? .12 : -.12, -.46, .14));
       // (never on top of the other glove: with the body turned — shielding the puck, the knob down by that hip — his
       // side was where the top hand holds the stick, and the two gloves came together on the knob like a bat's grip)
@@ -1213,7 +1232,7 @@ export class PlayerFigure {
     this.holdOn(topSd, g.top, topPole, g.dir, 1);
     this.holdOn(lowSd, low, lowPole, g.dir, 1 - free, (1 - .4 * loose) * this.gripProfile.lowerWrap);
     if (this.armClearance && free < .1) {
-      const palm = () => this.root.worldToLocal((this.gloveModel[lowSd]?.contact ?? this.gloveGrp[lowSd]!.children[0]).getWorldPosition(new T.Vector3()));
+      const palm = () => new T.Vector3().setFromMatrixPosition((this.gloveModel[lowSd]?.contact ?? this.gloveGrp[lowSd]!.children[0]).matrixWorld).applyMatrix4(this.rootInv);
       let best = low.clone(), error = palm().distanceTo(low);
       // Slide the lower glove up before letting it leave the shaft: a cross-body carry
       // needs a shorter grip than a windup. Do not pull a closed fist through the ribs.
@@ -1241,8 +1260,8 @@ export class PlayerFigure {
     if (on <= .01 || !this.gloveGrp[sd]) return;
     this.wrap(sd, dir, on * closed);
     // the fist's middle on the shaft: the wrist back from it, along the fingers
-    const hand = this.bones['Hand' + sd], fist = ((this.gloveModel[sd]?.contact ?? this.gloveGrp[sd]!.children[0]) as T.Object3D).getWorldPosition(new T.Vector3());
-    const off = fist.sub(hand.getWorldPosition(new T.Vector3()));
+    const hand = this.bones['Hand' + sd], fist = new T.Vector3().setFromMatrixPosition(((this.gloveModel[sd]?.contact ?? this.gloveGrp[sd]!.children[0]) as T.Object3D).matrixWorld);
+    const off = fist.sub(new T.Vector3().setFromMatrixPosition(hand.matrixWorld));
     if (off.lengthSq() < 1e-6) return;
     off.setLength(FIST * on);
     this.arm(sd, this.world(at).sub(off), poleW, on > .9);
@@ -1254,9 +1273,9 @@ export class PlayerFigure {
     if (!rest) return;
     const dW = this.dirWorld(dir.clone());
     const restInv = rest.quat.clone().invert();
-    const gripAxis = () => Z.clone().applyQuaternion(restInv).applyQuaternion(hand.getWorldQuaternion(new T.Quaternion())).normalize();
+    const gripAxis = () => Z.clone().applyQuaternion(restInv).applyQuaternion(wq(hand, new T.Quaternion())).normalize();
     // the roll about the forearm that best lines the grip up with the shaft (either way along it)
-    const a = hand.getWorldPosition(new T.Vector3()).sub(fore.getWorldPosition(new T.Vector3())).normalize();
+    const a = new T.Vector3().setFromMatrixPosition(hand.matrixWorld).sub(new T.Vector3().setFromMatrixPosition(fore.matrixWorld)).normalize();
     const g0 = gripAxis(), flat = (v: T.Vector3) => v.clone().addScaledVector(a, -v.dot(a));
     // (which way along it: the way it was last frame unless that is now plainly the wrong way round — chosen afresh
     // each frame, a grip square to the shaft flipped the glove over and back, the fist jumping from side to side)
@@ -1311,7 +1330,7 @@ export class PlayerFigure {
       // forearm approach as the second cue, before holdOn measures the palm
       // offset and solves the wrist again. Never add an unfiltered final twist.
       const fingers = X.clone().multiplyScalar(sd === 'L' ? 1 : -1)
-        .applyQuaternion(restInv).applyQuaternion(hand.getWorldQuaternion(new T.Quaternion()));
+        .applyQuaternion(restInv).applyQuaternion(wq(hand, new T.Quaternion()));
       const bias = (sd === this.topSd ? this.gripProfile.topRoll : this.gripProfile.lowRoll) * this.hand * sgn;
       const roll = gripPalmRoll(tgtDir, fingers, a, bias) * k;
       if (Math.abs(roll) > 1e-4) this.rotWorld(hand, tgtDir, roll);
@@ -1319,9 +1338,9 @@ export class PlayerFigure {
   }
   /** A bone turned by `angle` about a world axis (its children with it). */
   private rotWorld(bone: T.Object3D, axisW: T.Vector3, angle: number) {
-    const wq = bone.getWorldQuaternion(new T.Quaternion()).premultiply(new T.Quaternion().setFromAxisAngle(axisW, angle));
-    const pq = bone.parent!.getWorldQuaternion(new T.Quaternion()).invert();
-    bone.quaternion.copy(pq.multiply(wq)); bone.updateMatrixWorld(true);
+    const bw = wq(bone, new T.Quaternion()).premultiply(new T.Quaternion().setFromAxisAngle(axisW, angle));
+    const pq = wq(bone.parent!, new T.Quaternion()).invert();
+    bone.quaternion.copy(pq.multiply(bw)); bone.updateMatrixWorld(true);
   }
 
   /**
@@ -1569,6 +1588,7 @@ export class PlayerFigure {
     this.turn('Chest', _t1.setFromAxisAngle(Y, (twist * .4 + swing * .6) * m + lk * .22).multiply(_t2.setFromAxisAngle(X, lean * .25)));
     // the head stays on the play: it turns back against the shoulders (and sells a deke the other way)
     this.turn('Neck', _t1.setFromAxisAngle(X, -lean * .8 + slump * .72 - lay * .75 - stl * idl * .1 - fF * .6 + fB * .55 - hitUp * .6).multiply(_t2.setFromAxisAngle(Z, bank * .5 + fS * fSide * .35 + hitTurn * .25)).multiply(_q.setFromAxisAngle(Y, -twist * .55 * m - deke * .4 * m + lk * .6 - hitTurn * .6)));
+    this.syncRoot();
     this.root.updateMatrixWorld(true);
     const feet: [T.Vector3, T.Vector3] = [vec(0, 0, 0), vec(0, 0, 0)], yaw: [number, number] = [0, 0];
     const brace = (follow + load) * Math.min(1, size);
@@ -1956,7 +1976,7 @@ export class PlayerFigure {
       // and up, over the hip the arm underneath out to the ice (each a little thrown about as he hits it); a hand
       // that gets to the ice stays on it (the elbow gives) — it does not prop him up off it
       const j = .07 * fImp;
-      const onIce = (v: T.Vector3) => { const w = this.world(v); if (w.y < .06) { w.y = .06; return this.root.worldToLocal(w); } return v; };
+      const onIce = (v: T.Vector3) => { const w = this.world(v); if (w.y < .06) { w.y = .06; return w.applyMatrix4(this.rootInv); } return v; };
       if (fF > 0) this.want(low, ARM_PRIO.fall, onIce(vec(lowX * .36, 1.28 - crouch + j, .58)), vec(lowX, -.2, -.6), fF);
       else if (fB > 0) this.want(low, ARM_PRIO.fall, onIce(vec(lowX * (.62 + .1 * fSeed), 1.48 - crouch - .12 * fSet, -.2 - j)), vec(lowX, .3, .5), fB);
       else {
@@ -1983,12 +2003,13 @@ export class PlayerFigure {
    * rigid stick; collision-search branches must never be written straight to the skin. */
   private presentArms(now?: number, tracking = false, planted = 0, coupled = false, closed = false, ready = 0) {
     this.root.updateWorldMatrix(true, true);
-    const inv = this.root.getWorldQuaternion(new T.Quaternion()).invert();
+    this.syncRoot();
+    const inv = this.rootQuat.clone().invert();
     const topSd = this.topSd, lowSd = this.lowSd;
-    const palm = (sd: 'L' | 'R') => this.root.worldToLocal((this.gloveModel[sd]?.contact ?? this.gloveGrp[sd]!.children[0]).getWorldPosition(new T.Vector3()));
+    const palm = (sd: 'L' | 'R') => new T.Vector3().setFromMatrixPosition((this.gloveModel[sd]?.contact ?? this.gloveGrp[sd]!.children[0]).matrixWorld).applyMatrix4(this.rootInv);
     const topRaw = palm(topSd), lowRaw = palm(lowSd);
-    const heel = this.root.worldToLocal(new T.Vector3(0, -.5, 0).applyMatrix4(this.shaft.matrixWorld));
-    const end = this.root.worldToLocal(new T.Vector3(0, .5, 0).applyMatrix4(this.shaft.matrixWorld));
+    const heel = new T.Vector3(0, -.5, 0).applyMatrix4(this.shaft.matrixWorld).applyMatrix4(this.rootInv);
+    const end = new T.Vector3(0, .5, 0).applyMatrix4(this.shaft.matrixWorld).applyMatrix4(this.rootInv);
     const dir = end.clone().sub(heel).normalize();
     const distance = (p: T.Vector3) => segmentGap(p, p, heel, end).distance;
     const holdingTarget = 1 - smooth(clamp01((distance(lowRaw) - .06) / .12));
@@ -1999,29 +2020,29 @@ export class PlayerFigure {
     const targets = new Map<string, T.Quaternion>();
     for (const sd of ['L', 'R']) for (const part of ['Shoulder', 'UpperArm', 'LowerArm', 'Hand']) {
       const key = part + sd;
-      targets.set(key, inv.clone().multiply(this.bones[key].getWorldQuaternion(new T.Quaternion())));
+      targets.set(key, new T.Quaternion().copy(inv).multiply(wq(this.bones[key], _qa)));
     }
     for (const sd of ['L', 'R']) for (const part of ['Shoulder', 'UpperArm', 'LowerArm', 'Hand']) {
       const key = part + sd, bone = this.bones[key];
       const q = this.armMotion.rotation(key, targets.get(key)!, dt, part === 'Hand');
-      const world = this.root.getWorldQuaternion(new T.Quaternion()).multiply(q);
-      bone.quaternion.copy(bone.parent!.getWorldQuaternion(new T.Quaternion()).invert().multiply(world));
+      const world = _qa.copy(this.rootQuat).multiply(q);
+      bone.quaternion.copy(wq(bone.parent!, _qb).invert().multiply(world));
       bone.updateMatrixWorld(true);
     }
     // Resolve only the residual contact of the filtered limb. Preserve the displayed
     // wrist orientation; never run the old wrist-target/grid search after filtering.
-    const P = (n: string) => this.root.worldToLocal(this.bones[n].getWorldPosition(new T.Vector3()));
+    const P = (n: string) => new T.Vector3().setFromMatrixPosition(this.bones[n].matrixWorld).applyMatrix4(this.rootInv);
     const chest = P('Chest'), caps: [T.Vector3, T.Vector3, number][] = [[P('Hips'), chest, .17], [chest, P('Neck'), .15]];
     const apply = (sd: 'L' | 'R', target: T.Vector3, pole: T.Vector3) => {
-      const hand = this.bones['Hand' + sd], handQ = hand.getWorldQuaternion(new T.Quaternion());
+      const hand = this.bones['Hand' + sd], handQ = wq(hand, _qa);
       solveLimb(this.bones['UpperArm' + sd], this.bones['LowerArm' + sd], hand, this.world(target), this.dirWorld(pole), undefined, 0, this.fold[sd]);
-      hand.quaternion.copy(hand.parent!.getWorldQuaternion(new T.Quaternion()).invert().multiply(handQ));
+      hand.quaternion.copy(wq(hand.parent!, _qb).invert().multiply(handQ));
       hand.updateMatrixWorld(true);
       // Feed constrained output back into the spring. Otherwise each frame would
       // pull toward an unsafe point and then undo that motion in the contact solve.
       for (const part of ['UpperArm', 'LowerArm', 'Hand']) {
         const key = part + sd;
-        this.armMotion.accept(key, inv.clone().multiply(this.bones[key].getWorldQuaternion(new T.Quaternion())));
+        this.armMotion.accept(key, _qb.copy(inv).multiply(wq(this.bones[key], _qa)));
       }
     };
     for (const sd of ['L', 'R'] as const) {
@@ -2102,17 +2123,24 @@ export class PlayerFigure {
       top.copy(palm(topSd));
     }
     // Final residual guard, normally inactive after the soft steering / grip clearance.
-    for (let i = 0; i < 16; i++) for (const [a, b, radius] of stickCaps) {
-      if (direction.y > .01) t = Math.min(t, Math.max(.1, top.y / direction.y));
-      const base = top.clone().addScaledVector(direction, -t), end = base.clone().addScaledVector(direction, this.stickLength);
-      const n = segmentGap(base, end, a, b), need = radius + .025 - n.distance;
-      if (need <= 0) continue;
-      const lever = n.s * this.stickLength - t;
-      if (Math.abs(lever) < .02) continue;
-      const push = n.push;
-      if (push.lengthSq() < 1e-8) push.set(0, 0, 1);
-      const point = top.clone().addScaledVector(direction, lever).addScaledVector(push.normalize(), need + .002);
-      direction.copy(point.sub(top).multiplyScalar(Math.sign(lever)).normalize());
+    // A pass that changes neither `t` nor `direction` reads the same inputs as every
+    // later pass, so the rest would repeat it exactly — stop there.
+    for (let i = 0; i < 16; i++) {
+      let settled = true;
+      for (const [a, b, radius] of stickCaps) {
+        if (direction.y > .01) { const was = t; t = Math.min(t, Math.max(.1, top.y / direction.y)); if (t !== was) settled = false; }
+        const base = top.clone().addScaledVector(direction, -t), end = base.clone().addScaledVector(direction, this.stickLength);
+        const n = segmentGap(base, end, a, b), need = radius + .025 - n.distance;
+        if (need <= 0) continue;
+        const lever = n.s * this.stickLength - t;
+        if (Math.abs(lever) < .02) continue;
+        const push = n.push;
+        if (push.lengthSq() < 1e-8) push.set(0, 0, 1);
+        const point = top.clone().addScaledVector(direction, lever).addScaledVector(push.normalize(), need + .002);
+        direction.copy(point.sub(top).multiplyScalar(Math.sign(lever)).normalize());
+        settled = false;
+      }
+      if (settled) break;
     }
     if (direction.y > .01) t = Math.min(t, Math.max(.1, top.y / direction.y));
     const base = top.clone().addScaledVector(direction, -t);
@@ -2134,8 +2162,8 @@ export class PlayerFigure {
         // Quiet ready also keeps ~30° flexion instead of locking the lower arm
         // at its reach limit. Ease back to full reach for skating/actions.
         return { shoulder, wrist, offset: palm(sd).sub(wrist), min: Math.sqrt(a * a + b * b - 2 * a * b * Math.SQRT1_2) + .002, max: (a + b) * lerp(.995, .965, ready), a, b, elbow,
-          orientation: inv.clone().multiply(this.bones['Hand' + sd].getWorldQuaternion(new T.Quaternion())),
-          axis: Z.clone().applyQuaternion(inv.clone().multiply(this.gloveGrp[sd]!.getWorldQuaternion(new T.Quaternion()))) };
+          orientation: new T.Quaternion().copy(inv).multiply(wq(this.bones['Hand' + sd], _qa)),
+          axis: Z.clone().applyQuaternion(_qb.copy(inv).multiply(wq(this.gloveGrp[sd]!, _qa))) };
       };
       const data: [GripArm, GripArm] = [armData(topSd), armData(lowSd)];
       const best = solveGripContact({ top, dir: direction, gap: lerp(top.clone().sub(palm(lowSd)).dot(direction), this.fitGap, Math.max(planted, this.gripProfile.guidance)),
@@ -2146,8 +2174,8 @@ export class PlayerFigure {
       // Otherwise keep the existing bounded free-arm recovery for another tick.
       if (best && (!this.gripRegrip || best.error < 1e-5)) {
         for (let i = 0; i < 2; i++) {
-          const hand = this.bones['Hand' + sides[i]], world = this.root.getWorldQuaternion(new T.Quaternion()).multiply(best.orientations[i]);
-          hand.quaternion.copy(hand.parent!.getWorldQuaternion(new T.Quaternion()).invert().multiply(world)); hand.updateMatrixWorld(true);
+          const hand = this.bones['Hand' + sides[i]], world = _qa.copy(this.rootQuat).multiply(best.orientations[i]);
+          hand.quaternion.copy(wq(hand.parent!, _qb).invert().multiply(world)); hand.updateMatrixWorld(true);
           apply(sides[i], best.targets[i], best.poles[i]);
         }
         top.copy(palm(topSd)); direction.copy(best.fit.dir); t = best.fit.choke;
@@ -2181,7 +2209,7 @@ export class PlayerFigure {
       n.addScaledVector(axis, -n.dot(axis));
       if (n.lengthSq() > .0001) this.presentedElbow[sd] = n.normalize();
     }
-    this.presentedGrip = { top: palm(topSd), dir: direction.clone(), gap: T.MathUtils.clamp(palm(topSd).sub(palm(lowSd)).dot(direction), GRIP.near, GRIP.far), wrists: [P('Hand' + topSd), P('Hand' + lowSd)], elbows: [P('LowerArm' + topSd), P('LowerArm' + lowSd)], orientations: [topSd, lowSd].map(sd => inv.clone().multiply(this.bones['Hand' + sd].getWorldQuaternion(new T.Quaternion()))) };
+    this.presentedGrip = { top: palm(topSd), dir: direction.clone(), gap: T.MathUtils.clamp(palm(topSd).sub(palm(lowSd)).dot(direction), GRIP.near, GRIP.far), wrists: [P('Hand' + topSd), P('Hand' + lowSd)], elbows: [P('LowerArm' + topSd), P('LowerArm' + lowSd)], orientations: [topSd, lowSd].map(sd => new T.Quaternion().copy(inv).multiply(wq(this.bones['Hand' + sd], _qa))) };
     this.armMotion.acceptPoint('lower-contact', P('Hand' + lowSd));
     this.armMotion.acceptScalar('choke', t);
     this.armMotion.acceptStick(direction);
@@ -2228,7 +2256,7 @@ export class PlayerFigure {
     // back into his own frame (a lefty: mirrored), eased in from where the hands were
     const toChar = (v: T.Vector3) => { v.x *= mx; return v; };
     for (const [sd, t, pole] of [[P, hp, poleP], [H, hh, poleH]] as const) {
-      const cur = this.root.worldToLocal(this.bones['Hand' + sd].getWorldPosition(new T.Vector3()));
+      const cur = new T.Vector3().setFromMatrixPosition(this.bones['Hand' + sd].matrixWorld).applyMatrix4(this.rootInv);
       this.arm(sd, this.world(cur.lerp(toChar(t.clone()), w)), this.dirWorld(toChar(pole.clone())));
     }
   }
@@ -2272,6 +2300,7 @@ export class PlayerFigure {
     this.turn('Chest', _t1.setFromAxisAngle(Y, (look * .2 + reachX * .15) * m).multiply(_t2.setFromAxisAngle(X, lean * .2)));
     // (laid out on the ice he lifts his head to see ahead)
     this.turn('Neck', _t1.setFromAxisAngle(X, -lean * .9 - dive * .75).multiply(_t2.setFromAxisAngle(Y, look * .45 * m * (1 - dive))));
+    this.syncRoot();
     this.root.updateMatrixWorld(true);
     // Feet (glove-left frame): stance, butterfly, T-push (lead skate turned along the crease, the other one pushing), pad extension.
     const fy = lerp(.025 + LIFT * .2, .08, d), fx = lerp(.36, .62, d), fz = lerp(0, -.12, d);
@@ -2376,6 +2405,7 @@ export class PlayerFigure {
     this.turn('Torso', _t1.setFromAxisAngle(Y, look * .3).multiply(_t2.setFromAxisAngle(X, lean * .3)));
     this.turn('Chest', _t1.setFromAxisAngle(Y, look * .25));
     this.turn('Neck', _t1.setFromAxisAngle(X, -lean * .8).multiply(_t2.setFromAxisAngle(Y, look * .45)));
+    this.syncRoot();
     this.root.updateMatrixWorld(true);
     const fy = .025 + LIFT * .2, fz = lerp(.36, .04, up);
     this.legs([vec(.16, fy, fz), vec(-.16, fy, fz)], [vec(.2, lerp(.6, 0, up), 1), vec(-.2, lerp(.6, 0, up), 1)], [.12, -.12]);
@@ -2384,7 +2414,7 @@ export class PlayerFigure {
     this.grip(heel, top, vec(.9, -.5, -.1), vec(-.9, -.6, -.1));
     const reach = smooth(clamp01(o.reach ?? 0)) * up;
     if (reach > 0) {
-      const now = this.root.worldToLocal(this.bones.HandR.getWorldPosition(new T.Vector3()));
+      const now = new T.Vector3().setFromMatrixPosition(this.bones.HandR.matrixWorld).applyMatrix4(this.rootInv);
       const tt = o.t ?? 0;
       this.arm('R', this.world(now.lerp(vec(-.16, 1.28 + .04 * Math.sin(tt * 8), .62 + .06 * Math.max(0, Math.sin(tt * 8))), reach)), this.dirWorld(vec(-1, -.6, -.2)));
     }
@@ -2422,6 +2452,7 @@ export class PlayerFigure {
     this.turn('Torso', _t1.setFromAxisAngle(Y, -yaw * .5).multiply(_t2.setFromAxisAngle(X, lean * .3)));
     this.turn('Chest', _t1.setFromAxisAngle(Y, -yaw * .25));
     this.turn('Neck', _t1.setFromAxisAngle(X, -lean * .8).multiply(_t2.setFromAxisAngle(Y, -yaw * .2)));
+    this.syncRoot();
     this.root.updateMatrixWorld(true);
     // the skates: the lead one up and round over the cap, the other a beat behind and tighter; staggered on landing
     const lx = (k: number) => k * L;
@@ -2489,6 +2520,7 @@ export class PlayerFigure {
     this.turn('Torso', _t1.setFromAxisAngle(Y, swing + look * .15).multiply(_t2.setFromAxisAngle(X, lean * .3)));
     this.turn('Chest', _t1.setFromAxisAngle(Y, look * .2).multiply(_t2.setFromAxisAngle(X, lean * .2)));
     this.turn('Neck', _t1.setFromAxisAngle(X, -lean * .75).multiply(_t2.setFromAxisAngle(Y, look * .55)));
+    this.syncRoot();
     this.root.updateMatrixWorld(true);
     const feet: [T.Vector3, T.Vector3] = [vec(0, 0, 0), vec(0, 0, 0)], yaw: [number, number] = [0, 0];
     [1, -1].forEach((side, i) => {

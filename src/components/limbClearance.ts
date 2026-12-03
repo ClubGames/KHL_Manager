@@ -89,9 +89,12 @@ export function segmentDistance(a: Vector3, b: Vector3, c: Vector3, d: Vector3):
   return closestSegments(a, b, c, d);
 }
 
-/** Closest points on two finite segments (including parallel and zero-length segments). */
+/** Closest points on two finite segments (including parallel and zero-length segments).
+ *  One shared result: every call site consumes distance/s/t/push before the next
+ *  segmentGap call (fitStick's `near()` push escapes only within its own iteration).
+ *  Never store the return value across another segmentGap call. */
+const gapOut = { s: 0, t: 0, distance: 0, push: new Vector3() };
 export function segmentGap(a: Vector3, b: Vector3, c: Vector3, d: Vector3) {
-  const out = { s: 0, t: 0, distance: 0, push: new Vector3() };
-  closestSegments(a, b, c, d, out);
-  return out;
+  closestSegments(a, b, c, d, gapOut);
+  return gapOut;
 }
