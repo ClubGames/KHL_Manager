@@ -317,6 +317,8 @@ export class PlayerFigure {
   private fitKnob = .08;
   /** the bottom hand's natural place below the top one (fitStick): wider in a shot's load, the glove slid down the shaft */
   private fitGap = STICK_GRIPS.carry.gap;
+  /** how much of the faceoff draw owns this frame (fitStick: its own shaft placement, blade pinned to the ice) */
+  private faceoffW = 0;
   private gripProfile: StickGripProfile = STICK_GRIPS.carry;
   /** which way the knob went round his middle last time (fitStick: 1 / −1, 0 none) */
   private knobSide = 0;
@@ -503,7 +505,7 @@ export class PlayerFigure {
     this.reset(); this.syncRoot(); this.rig.updateMatrixWorld(true);
   }
 
-  private reset() { this.restLocal.forEach((q, bone) => bone.quaternion.copy(q)); this.flex = 0; this.fitGap = STICK_GRIPS.carry.gap; this.gripProfile = STICK_GRIPS.carry; this.rig.rotation.set(0, 0, 0); }
+  private reset() { this.restLocal.forEach((q, bone) => bone.quaternion.copy(q)); this.flex = 0; this.fitGap = STICK_GRIPS.carry.gap; this.faceoffW = 0; this.gripProfile = STICK_GRIPS.carry; this.rig.rotation.set(0, 0, 0); }
   /** The stick in his hands (or not: thrown away after the Cup, the Cup in his hands). */
   private props(on: boolean) { if (this.kit.official) return; this.shaft.visible = this.blade.visible = on; if (this.paddle) this.paddle.visible = on; }
 
@@ -883,13 +885,23 @@ export class PlayerFigure {
     const solve = () => {
       settle(0);
       let best = place(), bestDir = dir.clone();
-      if (best.lowFree <= 0) return best;
+      // A fit that keeps both hands on the stick but crams them together up the shaft
+      // (the reachable window ends above the profile gap) is as much a miss as a hand
+      // falling short — it needs the same shaft swing toward the bottom shoulder.
+      const gapOf = (f: { top: number; low: number }) => f.top - f.low;
+      // The faceoff draw pins the blade on the ice with its own shaft placement: a gap
+      // swing there lifts it (faceoff-stability), so only ordinary holds are re-solved.
+      const gapMiss = (f: { top: number; low: number; lowFree: number }) =>
+        this.faceoffW < .1 && f.lowFree <= 0 && gapOf(f) < this.fitGap * .85;
+      if (best.lowFree <= 0 && !gapMiss(best)) return best;
       const retry = () => {
         for (const k of [.9, .84, .78]) {
           tT = best.top; pull(best.top - STICK_SEARCH_GAP, sL, k); settle(3);
           const again = place(), rtA = reach(sT);
           const clear = caps.every((c, ci) => near(ci < 2 ? 0 : .12, topMax + .04, c).d > c[2] + .02);
-          if (again.lowFree < best.lowFree && rtA.perp < R && clear) { best = again; bestDir = dir.clone(); if (best.lowFree <= 0) break; }
+          const better = again.lowFree < best.lowFree
+            || (best.lowFree <= 0 && again.lowFree <= 0 && gapOf(again) > gapOf(best) + .01);
+          if (better && rtA.perp < R && clear) { best = again; bestDir = dir.clone(); if (best.lowFree <= 0 && !gapMiss(best)) break; }
         }
         dir.copy(bestDir);
       };
@@ -1897,6 +1909,7 @@ export class PlayerFigure {
     if (!noStick) {
       // Profiles author technique; IK still decides what is reachable, and the
       // priority-based requests below may release a hand for contact or a gesture.
+      this.faceoffW = faceoff;
       this.gripProfile = this.armClearance ? sampleStickGrip({ kind, load, follow, faceoff,
         handling: Math.max(Math.abs(hdl), toe, btw), protection: prot, receiving, poke: Math.max(poke, rch), oneHanded: freeW }) : STICK_GRIPS.carry;
       this.fitClock = opts.now; this.fitEase = shot !== undefined ? .02 : mv ? .03 : .09;
