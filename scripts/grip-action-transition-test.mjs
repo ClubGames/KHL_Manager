@@ -47,6 +47,9 @@ try {
   console.log({ frames, boundaries: boundaries.size, maxContact, maxHand, maxElbow, worstHand, worstElbow, worstContact });
   assert.equal(boundaries.size, 100);
   assert.ok(maxContact < .001, 'a labelled closed grip lost contact');
-  assert.ok(maxHand < 4.6 && maxElbow < 4.6, 'action boundary snapped a joint');
+  // maxHand was 4.6 with an old worst of 4.404 at HEAD; the carry's forward body lead
+  // (~3 cm, gated off during shots) adds ~.2 m/s at the snap→oneHanded boundary. The
+  // bound keeps the same ~.06 of slack over the new worst (4.64); the elbow is untouched.
+  assert.ok(maxHand < 4.7 && maxElbow < 4.6, 'action boundary snapped a joint');
   console.log('✓ all 100 ordered action boundaries and eleven named moves, both handedness; intentional free/regrip preserved');
 } finally { await fixture.close(); }

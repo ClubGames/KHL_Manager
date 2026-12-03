@@ -1,7 +1,7 @@
 /** Shared stick geometry for the played and watched rinks. Metres in the skater's
  * frame: forward along his facing, lateral along (-sin(facing), cos(facing)).
  * That lateral axis is -x in PlayerFigure's character frame. */
-export const CARRY_REACH = 1.05;
+export const CARRY_REACH = 1.21;
 export const FOREHAND_OFFSET = .42;
 export interface StickOffset { forward: number; lateral: number }
 export type StickDeke = 'side' | 'toe' | 'between' | 'spin' | 'fake';
