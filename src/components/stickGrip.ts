@@ -16,26 +16,34 @@ export type StickGripProfile = {
   readonly lowerWrap: number;
   /** How strongly presentation preserves the authored spacing while still sliding for reach. */
   readonly guidance: number;
-  /** Palm roll bias about canonical shaft direction, mirrored once by the rig. */
+  /** Palm roll bias about canonical shaft direction, mirrored once by the rig. The
+   * base wrap turns each hand round the shaft to its side of the hold — the lower
+   * hand under the shaft (wraps from below), the upper hand over the top-outer
+   * face — and the per-action deltas keep the small technique variations. */
   readonly topRoll: number; readonly lowRoll: number;
 };
 /** Reach/safety envelope, NOT the desired gap for every action. */
 export const GRIP_LIMITS = { near: .16, far: .5 } as const;
-const carry: StickGripProfile = { gap: .36, topOffset: [0, 0, 0], topPole: [1, -.6, -.6], lowPole: [-1, -.8, -.3], lowerWrap: 1, guidance: .75, topRoll: 0, lowRoll: 0 };
+/** The wrap itself: radians of roll about the shaft, before the rig's hand/shot
+ * mirroring. Negative turns the hand the way that puts its palm onto its side of
+ * the stick (measured from the shaft-aligned grip: the lower hand ends palm-up
+ * under the stick, the upper hand palm-down over the top-outer face). */
+export const WRAP_TOP = 0, WRAP_LOW = 0;
+const carry: StickGripProfile = { gap: .36, topOffset: [0, 0, 0], topPole: [1, -.6, -.6], lowPole: [-1, -.8, -.3], lowerWrap: 1, guidance: .75, topRoll: WRAP_TOP, lowRoll: WRAP_LOW };
 export const STICK_GRIPS: Readonly<Record<StickGripType, StickGripProfile>> = {
   carry,
-  stickhandling: { ...carry, topRoll: .045, lowRoll: -.025, gap: .34, lowPole: [-1, -.72, -.36], lowerWrap: .94 },
-  wristShot: { ...carry, topRoll: -.035, lowRoll: .025, gap: .4, guidance: .7, topPole: [1, -.55, -.62], lowPole: [-1, -.68, -.22] },
-  snapShot: { ...carry, topRoll: -.025, lowRoll: .02, gap: .4, guidance: .7, topPole: [1, -.56, -.6], lowPole: [-1, -.66, -.24] },
-  slapShot: { ...carry, topRoll: .025, lowRoll: -.035, gap: .45, topPole: [1, -.45, -.65], lowPole: [-1, -.55, -.18] },
+  stickhandling: { ...carry, topRoll: WRAP_TOP + .045, lowRoll: WRAP_LOW - .025, gap: .34, lowPole: [-1, -.72, -.36], lowerWrap: .94 },
+  wristShot: { ...carry, topRoll: WRAP_TOP - .035, lowRoll: WRAP_LOW + .025, gap: .4, guidance: .7, topPole: [1, -.55, -.62], lowPole: [-1, -.68, -.22] },
+  snapShot: { ...carry, topRoll: WRAP_TOP - .025, lowRoll: WRAP_LOW + .02, gap: .4, guidance: .7, topPole: [1, -.56, -.6], lowPole: [-1, -.66, -.24] },
+  slapShot: { ...carry, topRoll: WRAP_TOP + .025, lowRoll: WRAP_LOW - .035, gap: .45, topPole: [1, -.45, -.65], lowPole: [-1, -.55, -.18] },
   // Same hands stay on the stick. Backhand reverses the sweep, not handedness.
-  backhand: { ...carry, topRoll: .04, lowRoll: -.04, gap: .36, topPole: [1, -.61, -.59], lowPole: [-1, -.79, -.31] },
-  protection: { ...carry, gap: .36, guidance: .6, topOffset: [0, 0, .02], topPole: [1, -.48, -.7], lowPole: [-1, -.62, -.4], topRoll: .025, lowRoll: -.035 },
-  receiving: { ...carry, gap: .32, guidance: .4, lowerWrap: .96, topOffset: [0, -.01, -.025], topPole: [1, -.65, -.52], lowPole: [-1, -.72, -.38], topRoll: -.02, lowRoll: .025 },
+  backhand: { ...carry, topRoll: WRAP_TOP + .04, lowRoll: WRAP_LOW - .04, gap: .36, topPole: [1, -.61, -.59], lowPole: [-1, -.79, -.31] },
+  protection: { ...carry, gap: .36, guidance: .6, topOffset: [0, 0, .02], topPole: [1, -.48, -.7], lowPole: [-1, -.62, -.4], topRoll: WRAP_TOP + .025, lowRoll: WRAP_LOW - .035 },
+  receiving: { ...carry, gap: .32, guidance: .4, lowerWrap: .96, topOffset: [0, -.01, -.025], topPole: [1, -.65, -.52], lowPole: [-1, -.72, -.38], topRoll: WRAP_TOP - .02, lowRoll: WRAP_LOW + .025 },
   pass: { ...carry, gap: .35, guidance: .4, lowPole: [-1, -.76, -.28] },
   saucer: { ...carry, lowPole: [-1, -.74, -.26] },
   tip: { ...carry, lowPole: [-1, -.75, -.3] },
-  faceoff: { ...carry, topRoll: -.02, lowRoll: .02, gap: .44, guidance: 1, topPole: [1, -.65, -.55], lowPole: [-1, -.85, -.2] },
+  faceoff: { ...carry, topRoll: WRAP_TOP - .02, lowRoll: WRAP_LOW + .02, gap: .44, guidance: 1, topPole: [1, -.65, -.55], lowPole: [-1, -.85, -.2] },
   pokeCheck: { ...carry, gap: .24, topOffset: [0, 0, .02], lowPole: [-1, -.6, -.35], lowerWrap: .85 },
   // The free hand is positioned by the existing priority-based arm requests.
   oneHanded: { ...carry, lowerWrap: 0 },
