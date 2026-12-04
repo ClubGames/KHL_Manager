@@ -1,5 +1,6 @@
 import { SkateTracks } from './skateTracks';
-import { countRenderedFrame } from './frameStats';
+import { countRenderedFrame, readFrameStats } from './frameStats';
+import { buildLoadSample, recordLoadSample } from './loadMetrics';
 import { createAdaptiveGovernor } from './adaptiveResolution';
 import { replayCelebration } from './replayCelebration';
 import { replayReception } from './stickReception';
@@ -435,7 +436,7 @@ export function ReplayScene(props: Props) {
         arena.view(camera); arena.lights(1); arena.tick(performance.now());
         tracks.flush();
         renderer.render(scene, camera);
-        if (!exporting) countRenderedFrame(renderer.domElement);
+        if (!exporting) { countRenderedFrame(renderer.domElement); const fs = readFrameStats(); recordLoadSample(buildLoadSample(renderer, performance.now(), fs.frames, fs.source, fs.is3d, 0)); }
       };
       const renderAt = (time: number, view?: ReplayView) => {
         const steps = replayPoseSteps(posedAt, time, dur, poseSeek !== live.current.seek);

@@ -1,4 +1,4 @@
-// A fight in the 3D match, the way they go in the KHL: the stick dropped and the gloves shaken off, the fists up,
+// A fight in the 3D match, the way they go in a hockey league: the stick dropped and the gloves shaken off, the fists up,
 // circling; then the left hand grabs the jersey and the right throws — hooks over the top, uppercuts in close — a
 // punch that lands snaps the other man's head away; often one helmet comes off (pulled off by the other man); the
 // winner's last punch puts the loser down (the rink knocks him over at FIGHT_KO) and the linesmen step in.

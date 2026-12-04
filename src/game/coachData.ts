@@ -22,7 +22,7 @@ export const REAL_STAFF: Record<string, [head: string, assistant: string, source
   'barys': ['Михаил Кравец', 'Талгат Жайлауов', 'https://ru.hcbarys.kz/team/trainers/'],
   'dinamo-mn': ['Сергей Брылин', 'Андрей Ковалёв', 'https://hcdinamo.by/team/staff/'],
   'dinamo-msk': ['Олег Ореховский', 'Геннадий Столяров', 'https://dynamo.ru/coach'],
-  'lada': ['Игорь Горбенко', 'Владимир Чебатуркин', 'https://belarushockey.com/khl/news/2026/06/08/dva-byvshih-trenera-minskogo-dinamo-voshli-v-trenerskij-shtab-lady/', 'https://www.sport-interfax.ru/1126573'],
+  'lada': ['Игорь Горбенко', 'Владимир Чебатуркин', 'https://belarushockey.com/news/2026/06/08/dva-byvshih-trenera-minskogo-dinamo-voshli-v-trenerskij-shtab-lady/', 'https://www.sport-interfax.ru/1126573'],
   'lokomotiv': ['Дмитрий Квартальнов', 'Юрий Бабенко', 'https://metaratings.ru/news/lokomotiv-predstavil-trenerskij-shtab-na-sezon-2026-27-vo-glave-s-kvartalnovym-640908/'],
   'metallurg-mg': ['Константин Шафранов', 'Александр Завьялов', 'https://metaratings.ru/news/zavyalov-voshel-v-trenerskiy-shtab-metallurga-665460/'],
   'neftekhimik': ['Игорь Гришин', 'Алексей Пепеляев', 'https://metaratings.ru/news/stal-izvesten-trenerskii-shtab-neftekhimika-na-sezon-kkhl-2026-2027-636003/'],

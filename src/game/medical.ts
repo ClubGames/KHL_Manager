@@ -40,7 +40,7 @@ const INJURY_TEMPLATES: InjuryTemplate[] = [
   { name: 'Травма кисти', severity: 'moderate', minDays: 11, maxDays: 21, skaterOnly: true },
   { name: 'Растяжение паховых колец', severity: 'moderate', minDays: 10, maxDays: 19, goalieOnly: true },
   { name: 'Подвывих плеча', severity: 'moderate', minDays: 12, maxDays: 21 },
-  // Severe (24–50 days, ~12% — eligible for KHL LTIR / ДСБТ)
+  // Severe (24–50 days, ~12% — eligible for LTIR / ДСБТ)
   { name: 'Надрыв боковой связки колена', severity: 'severe', minDays: 25, maxDays: 46 },
   { name: 'Перелом пальца / кисти', severity: 'severe', minDays: 24, maxDays: 42, skaterOnly: true },
   { name: 'Травма мениска', severity: 'severe', minDays: 28, maxDays: 50 },
@@ -63,7 +63,7 @@ export function normalizeInjury(raw: unknown): Injury | null {
   if (Number.isFinite(rawDays) && rawDays > 0) {
     days = Math.max(1, Math.round(rawDays));
   } else if (Number.isFinite(rawGames) && rawGames > 0) {
-    // Legacy save / roster migration: 1 KHL game ≈ 2.5 calendar days
+    // Legacy save / roster migration: 1 league game ≈ 2.5 calendar days
     days = Math.max(1, Math.round(rawGames * 2.5));
   } else {
     return null;
@@ -108,7 +108,7 @@ export function severityLabel(sev?: InjurySeverity): string {
   return 'лёгкая';
 }
 
-/** True when a player cannot be dressed in the active KHL lineup. */
+/** True when a player cannot be dressed in the active lineup. */
 export function isUnavailable(p: Player | undefined, phase?: Phase): boolean {
   if (!p) return true;
   if (p.inLtir) return true;
@@ -122,13 +122,13 @@ export function isPlayingHurt(p: Player | undefined, phase?: Phase): boolean {
   return !!(p && phase === 'playoffs' && p.injury && !p.inLtir && p.playingThroughInjury && p.injury.days <= PLAY_THROUGH_MAX_DAYS);
 }
 
-/** Eligible to be placed into KHL Long-Term Injured Reserve (ДСБТ, 14+ calendar days). */
+/** Eligible to be placed into Long-Term Injured Reserve (ДСБТ, 14+ calendar days). */
 export function canPlaceInLtir(p: Player | undefined): boolean {
   if (!p || !p.injury || p.inLtir) return false;
   return p.injury.days >= LTIR_MIN_DAYS || (p.injury.totalDays ?? 0) >= LTIR_MIN_DAYS;
 }
 
-/** True when a player's salary is currently exempt from KHL salary cap via ДСБТ. */
+/** True when a player's salary is currently exempt from the salary cap via ДСБТ. */
 export function isLtirCapExempt(p: Player | undefined): boolean {
   return !!(p && p.inLtir);
 }
@@ -252,7 +252,7 @@ export const FACILITY_META: FacilityMeta[] = [
   },
 ];
 
-/** Roll a new calendar-day KHL injury adjusted for the club's medical staff level. */
+/** Roll a new calendar-day injury adjusted for the club's medical staff level. */
 export function rollInjury(isG: boolean, medicalLevel: number, currentDay: number): Injury {
   const r = Math.random();
   const targetSev: InjurySeverity = r < 0.54 ? 'minor' : r < 0.88 ? 'moderate' : 'severe';
@@ -272,7 +272,7 @@ export function rollInjury(isG: boolean, medicalLevel: number, currentDay: numbe
   };
 }
 
-// ─────────────── KHL All-Star Weekend (Неделя Звёзд КХЛ) ───────────────
+// ─────────────── All-Star Weekend (Неделя Звёзд) ───────────────
 
 export function allStarTargetDay(regularSeasonDays: number): number {
   return Math.max(12, Math.min(Math.max(12, regularSeasonDays - 8), Math.round(regularSeasonDays * 0.62)));

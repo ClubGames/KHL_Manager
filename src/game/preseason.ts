@@ -8,7 +8,7 @@ import { clamp } from './ratings';
 import { seasonStartYear } from './schedule';
 
 /**
- * August preseason tournaments. Names follow the traditional KHL summer tournaments; the field is
+ * August preseason tournaments. Names follow the traditional summer tournaments; the field is
  * built around the host and the manager's club. Games do not count anywhere — they are for trying
  * lines, giving youngsters minutes and building chemistry before the season opener.
  */

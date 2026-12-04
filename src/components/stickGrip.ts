@@ -27,8 +27,10 @@ export const GRIP_LIMITS = { near: .16, far: .5 } as const;
 /** The wrap itself: radians of roll about the shaft, before the rig's hand/shot
  * mirroring. Negative turns the hand the way that puts its palm onto its side of
  * the stick (measured from the shaft-aligned grip: the lower hand ends palm-up
- * under the stick, the upper hand palm-down over the top-outer face). */
-export const WRAP_TOP = 0, WRAP_LOW = 0;
+ * under the stick, the upper hand palm-down over the top-outer face). The grab
+ * hand (the right one for a right shot) closes from below; the other hand closes
+ * over the top-outer face. */
+export const WRAP_TOP = -.3, WRAP_LOW = -.3;
 const carry: StickGripProfile = { gap: .36, topOffset: [0, 0, 0], topPole: [1, -.6, -.6], lowPole: [-1, -.8, -.3], lowerWrap: 1, guidance: .75, topRoll: WRAP_TOP, lowRoll: WRAP_LOW };
 export const STICK_GRIPS: Readonly<Record<StickGripType, StickGripProfile>> = {
   carry,

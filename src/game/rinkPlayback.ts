@@ -154,7 +154,7 @@ export type FoulMove = 'fHead' | 'fElbow' | 'fKnee' | 'fSlash' | 'fHigh' | 'fTri
 export const FIGHT_DUR = 5.2;
 /** How long each infraction takes (s): the move's progress 0…1 runs over it. */
 export const FOUL_MOVE_DUR: Record<FoulMove, number> = { fHead: .8, fElbow: .7, fKnee: .65, fSlash: .6, fHigh: .7, fTrip: .6, fHook: .9, fHold: .9, fCross: .6, fRough: 1.3, fBoard: .65 };
-/** The infraction move for a call (the KHL wording of the rinks and of the text simulation); null: a body check shows it (charging, interference) or nothing does. */
+/** The infraction move for a call (the league wording of the rinks and of the text simulation); null: a body check shows it (charging, interference) or nothing does. */
 export function foulMove(reason: string): FoulMove | null {
   const t = reason.toLowerCase();
   if (t.includes('в голову') || t.includes('голов')) return 'fHead';

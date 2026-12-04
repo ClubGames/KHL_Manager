@@ -27,7 +27,7 @@ const REPORTERS: { name: string; outlet: string; style: Style }[] = [
   { name: 'Ирина Ветрова', outlet: '«Спорт-Экспресс»', style: 'analyst' },
   { name: 'Сергей Ким', outlet: '«Р-Спорт»', style: 'analyst' },
   { name: 'Дмитрий Сорокин', outlet: '«Матч ТВ»', style: 'tv' },
-  { name: 'Мария Белова', outlet: 'KHL TV', style: 'tv' },
+  { name: 'Мария Белова', outlet: 'Лига ТВ', style: 'tv' },
   { name: 'Никита Орлов', outlet: 'Sports.ru', style: 'fan' },
   { name: 'Олег Панов', outlet: '', style: 'local' },
 ];

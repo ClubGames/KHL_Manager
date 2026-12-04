@@ -252,7 +252,7 @@ export function Offseason() {
                     const gradeTone =
                       pr.tag === 'Топ-проспект'
                         ? 'warn'
-                        : pr.tag === 'Готов к КХЛ' // stored value (older saves have it too); shown with the league's name
+                        : pr.tag === 'Готов к Лиге' || pr.tag === 'Готов к КХЛ' // stored value (older saves have it too); shown with the league's name
                           ? 'good'
                           : pr.tag === 'Тёмная лошадка'
                             ? 'accent'
@@ -267,7 +267,7 @@ export function Offseason() {
                               {jp.name}
                             </button>
                             <span className="text-muted">{jp.age} л. · {jp.country}</span>
-                            <Tag tone={gradeTone}>{pr.tag.replace('КХЛ', LG())}</Tag>
+                            <Tag tone={gradeTone}>{pr.tag.replace('КХЛ', LG()).replace('Лиге', LG())}</Tag>
                             <span className="text-[10px] px-1 rounded bg-panel2" style={{ color: arch.color }}>
                               {arch.short}
                             </span>

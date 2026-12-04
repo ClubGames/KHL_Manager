@@ -33,7 +33,7 @@ const MAX_LOGO = 400_000;
 function blobToDataUrl(b: Blob): Promise<string> {
   return new Promise((resolve, reject) => { const r = new FileReader(); r.onload = () => resolve(String(r.result)); r.onerror = () => reject(r.error); r.readAsDataURL(b); });
 }
-/** The club's own logo as a picture that needs no file (the built-in KHL logos are in every build: left as they are). */
+/** The club's own logo as a picture that needs no file (the built-in logos are in every build: left as they are). */
 async function logoData(t: Team): Promise<string | undefined> {
   const src = t.logo?.trim() ? getClubLogoSources(t)[0] : undefined;
   if (!src) return undefined;

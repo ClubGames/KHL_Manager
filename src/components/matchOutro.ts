@@ -2,7 +2,7 @@ import { RINK } from '../game/rinkGeometry';
 import { BENCH, gateDoor, OFFICIALS_DOOR_X, TUNNEL, benchSeat } from './arenaBenches';
 
 /**
- * After the final siren (3D): what the teams do when the match is over, as a KHL broadcast shows it.
+ * After the final siren (3D): what the teams do when the match is over, as a hockey broadcast shows it.
  *
  *  · every win — the winners pour over the boards (most of them hop it, a few go through the gate) and mob their
  *    goalie at his crease, sticks up, helmets tapped; the losers glide to a stop, heads down, tap their own goalie's

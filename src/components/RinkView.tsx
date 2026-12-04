@@ -16,7 +16,7 @@ import { crewFor } from './officialCrew';
 import { useMatchSound } from './sound/useMatchSound';
 
 export { clipFrame };
-/** Static ice markings in real IIHF/KHL proportions (viewBox 100 × 50 = 60 × 30 m, 1 m = 5/3 units). */
+/** Static ice markings in real IIHF proportions (viewBox 100 × 50 = 60 × 30 m, 1 m = 5/3 units). */
 const U = 100 / RINK.length;
 const BLUE_X = [RINK.blueLine * U, 100 - RINK.blueLine * U];
 const GOAL_X = [RINK.goalLine * U, 100 - RINK.goalLine * U];

@@ -26,7 +26,7 @@ export function Market() {
   const capInfo = getCapSummary(s, U.id);
   const fol = capInfo.totalPayroll;
   const cap = s.league.salaryCap;
-  const khlRosterCount = activeKhlCount(U.players, P);
+  const topRosterCount = activeKhlCount(U.players, P);
   const farmRosterCount = vhlCount(U.players, P);
   const activeWaivers = (s.waivers ?? []).filter((w) => w.expiresDay > s.day && P[w.playerId]);
 
@@ -160,7 +160,7 @@ export function Market() {
             Бюджет: <b className="text-text">{formatMoney(U.budget)}</b>
           </span>
           <span>
-            Заявка {LG()}: <b className={khlRosterCount >= 30 ? 'text-accent' : 'text-text'}>{khlRosterCount} / 30</b>
+            Заявка {LG()}: <b className={topRosterCount >= 30 ? 'text-accent' : 'text-text'}>{topRosterCount} / 30</b>
             {farmRosterCount > 0 ? <span className="text-ice"> (+{farmRosterCount} в {FL()})</span> : null}
           </span>
         </div>
@@ -232,7 +232,7 @@ export function Market() {
                       {formatMoney(ask)}
                     </td>
                     <td className="py-2 pr-4 text-right">
-                      <Button size="sm" variant={left > 0 ? 'secondary' : 'ghost'} disabled={left <= 0 || khlRosterCount >= 30} onClick={() => ui.negotiate(p.id)} title={left <= 0 ? 'Игрок прервал переговоры с вашим клубом' : khlRosterCount >= 30 ? `В основе ${LG()} 30/30 игроков — отправьте игрока в ${FL()} или освободите место` : undefined}>
+                      <Button size="sm" variant={left > 0 ? 'secondary' : 'ghost'} disabled={left <= 0 || topRosterCount >= 30} onClick={() => ui.negotiate(p.id)} title={left <= 0 ? 'Игрок прервал переговоры с вашим клубом' : topRosterCount >= 30 ? `В основе ${LG()} 30/30 игроков — отправьте игрока в ${FL()} или освободите место` : undefined}>
                         {left <= 0 ? 'Отказ' : 'Переговоры'}
                       </Button>
                     </td>
@@ -284,7 +284,7 @@ export function Market() {
                   <Button
                     size="sm"
                     variant={left > 0 ? 'primary' : 'ghost'}
-                    disabled={left <= 0 || khlRosterCount >= 30}
+                    disabled={left <= 0 || topRosterCount >= 30}
                     onClick={() => ui.negotiate(p.id)}
                     className="shrink-0"
                   >

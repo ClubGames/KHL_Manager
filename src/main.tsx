@@ -1,4 +1,5 @@
 import { FpsOverlay } from './components/FpsOverlay';
+import { LoadOverlay } from './components/LoadOverlay';
 import "./polyfills";
 import { Component, type ErrorInfo, type ReactNode, StrictMode, useEffect } from "react";
 import { createRoot } from "react-dom/client";
@@ -30,7 +31,7 @@ class RootErrorBoundary extends Component<{ children: ReactNode }, { error: Erro
   }
 
   componentDidCatch(error: Error, info: ErrorInfo) {
-    console.error("KHL Manager render error:", error, info);
+    console.error("Hockey Manager render error:", error, info);
   }
 
   render() {
@@ -61,7 +62,7 @@ createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <RootErrorBoundary>
       <Mounted>
-        <StartupGate><App /><FpsOverlay /></StartupGate>
+        <StartupGate><App /><FpsOverlay /><LoadOverlay /></StartupGate>
       </Mounted>
     </RootErrorBoundary>
   </StrictMode>

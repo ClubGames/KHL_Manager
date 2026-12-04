@@ -3,7 +3,7 @@ import type { LiveFrame } from '../game/rinkPlayback';
 import { RINK } from '../game/rinkGeometry';
 
 /**
- * The four on-ice officials of the KHL (IIHF four-official system): two referees (orange armbands) and two
+ * The four on-ice officials (IIHF four-official system): two referees (orange armbands) and two
  * linesmen, read from the very frames and plays both rinks show — so the 2D rink and the 3D picture put them
  * in the same places and they react to the same calls.
  *

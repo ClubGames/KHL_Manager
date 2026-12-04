@@ -74,6 +74,6 @@ export function gripPalmRoll(shaft: T.Vector3, fingers: T.Vector3, approach: T.V
   const angle = Math.atan2(from.clone().cross(to).dot(axis), dot);
   const w = Math.min(1, (conditioning - .25) / .35);
   const facing = Math.max(0, Math.min(1, (dot - .25) / .35));
-  return Math.max(-.08, Math.min(.08, angle)) * w * w * (3 - 2 * w)
+  return Math.max(-0.3, Math.min(0.3, angle)) * w * w * (3 - 2 * w)
     * facing * facing * (3 - 2 * facing);
 }

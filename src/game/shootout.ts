@@ -1,6 +1,6 @@
 // The shootout's rules, shared by the engine's simulated series (GameSim.simSO) and the one played on the ice
 // (PlayRink kind 'so'): `rounds` shooters a side taking turns (the home side first), stopped as soon as one side can no
-// longer catch up; still level after them, one pair at a time until a round is won. KHL: three rounds, three different
+// longer catch up; still level after them, one pair at a time until a round is won. Three rounds, three different
 // shooters; in the sudden death anybody may shoot again.
 
 export type SoSide = 0 | 1;

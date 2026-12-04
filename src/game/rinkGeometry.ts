@@ -1,5 +1,5 @@
 /**
- * IIHF / KHL ice surface (IIHF Rule Book, section 2 "The rink"), in metres, origin at the left end boards,
+ * IIHF ice surface (IIHF Rule Book, section 2 "The rink"), in metres, origin at the left end boards,
  * x along the rink (0…60), y across it (0…30). All views (2D rink, shot map, 3D replay) and the rink AI use
  * these numbers, so the blue lines, circles and dots sit at the same real proportions everywhere.
  *
@@ -34,7 +34,7 @@ export const RINK = {
   goalHeight: 1.22,
   goalDepth: 1.12,
   /**
-   * The goalkeeper's trapezoid behind each net (KHL since 2019/20, FHR markings): its lines run from the goal line
+   * The goalkeeper's trapezoid behind each net (since 2019/20, FHR markings): its lines run from the goal line
    * 2.44 m outside the middle of each post to the end boards 3.35 m outside it — half widths from the long axis.
    * Behind the goal line the goalie may play the puck only inside it (else a minor for delay of game).
    */
@@ -65,7 +65,7 @@ export const FACEOFF_SPOTS: { center: RinkSpot; end: RinkSpot[]; neutral: RinkSp
 export const endsSwitched = (period: number) => period % 2 === 0;
 
 /**
- * What stands round the ice (KHL arenas), world metres (x along the rink ±30, z across it ±15, the players'
+ * What stands round the ice (hockey arenas), world metres (x along the rink ±30, z across it ±15, the players'
  * benches on the −z side): boards 1.07 m high; protective glass on top — 1.8 m along the sides, rising through the
  * corners to 2.4 m behind the nets — except in front of the players' benches, where the players step over the
  * boards; the protective netting hangs above the glass at both ends. The 3D arena is built to these numbers and the

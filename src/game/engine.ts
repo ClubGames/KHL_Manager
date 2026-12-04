@@ -50,7 +50,7 @@ interface SimSnap {
 export type PlayedRecord =
   | { type: 'shot'; systems?: GameEvent['systems']; side: TI; shooter: string; goalie: string | null; outcome: 'goal' | 'save' | 'miss' | 'block'; post?: boolean; blocker?: string; assists: string[]; strength: Strength; shotType: NonNullable<GameEvent['shotType']>; x: number; y: number; xg: number; zone: ShotZone; ice: [(string | null)[], (string | null)[]] }
   | { type: 'penalty'; side: TI; player: string; min: number; reason: string; /** a coincidental major (a fight): served in full, the team not short-handed */ coin?: boolean;
-      /** the KHL kind (default from `min`: 2 minor, 4 double minor, 5 major) and what comes with it */ kind?: PenKind; plus?: PenaltyCall['plus'] }
+      /** the penalty kind (default from `min`: 2 minor, 4 double minor, 5 major) and what comes with it */ kind?: PenKind; plus?: PenaltyCall['plus'] }
   | { type: 'penaltyShot'; side: TI; shooter: string; goalie: string | null; goal: boolean; fouler?: string; reason: string }
   | { type: 'hit'; side: TI; player: string; victim: string }
   | { type: 'info'; side: TI; text: string };
@@ -79,7 +79,7 @@ export const skatersFor = (running: number) => 5 - Math.min(2, running);
 const SHIFT = 40;
 const F_SHARE = [0.33, 0.27, 0.22, 0.18];
 /**
- * Does the extra forward / defenceman (the KHL's 13th forward and 7th defenceman) take this even-strength shift?
+ * Does the extra forward / defenceman (the league's 13th forward and 7th defenceman) take this even-strength shift?
  * Mostly with the bottom six and the third pair, about 5–7 minutes a game each. Bit 1: the 13th forward (bits 2–3:
  * the line slot he takes, a winger or the centre), bit 2: the 7th defenceman (bit 4: left or right of the pair).
  */
@@ -136,7 +136,7 @@ const skatersOf = (ids: (string | null)[], P: Record<string, Player>): string[] 
   ids.filter((id): id is string => !!id && !!P[id] && !isGoalie(P[id]));
 
 /**
- * Danger of a shot by where it is taken (× the goalie's base goal rate). Calibrated on KHL/NHL shot maps: a clean
+ * Danger of a shot by where it is taken (× the goalie's base goal rate). Calibrated on hockey shot maps: a clean
  * look from the crease goes in ≈18 % of the time, the slot ≈12 %, the circles ≈7 %, while a shot from the blue line
  * (≈3 %) or a sharp angle (≈2 %) only beats a goalie through traffic or a deflection.
  */
@@ -260,7 +260,7 @@ export class GameSim {
   /** an automatic empty net has been announced in the play-by-play */
   private enShown: [boolean, boolean] = [false, false];
   /**
-   * Penalties of each team, each with its own clock (IIHF/KHL): two at once make it 3-on-5, a third waits
+   * Penalties of each team, each with its own clock (IIHF): two at once make it 3-on-5, a third waits
    * until one of them ends; a power-play goal frees one minor.
    */
   pens: [Pen[], Pen[]] = [[], []];
@@ -1072,7 +1072,7 @@ export class GameSim {
     const p = pickWeighted(skaters, (id) => 0.5 + (this.P[id].skills.checking ?? 60) / 50);
     if (!p) return;
     const call = drawCall();
-    // a foul from behind on a clean breakaway: a penalty shot instead of the minor (KHL rule 24)
+    // a foul from behind on a clean breakaway: a penalty shot instead of the minor (hockey rule 24)
     if (call.breakaway && call.kind === 'minor' && Math.random() < 0.02) {
       const o = (1 - i) as TI;
       const shooter = pickWeighted(skatersOf(oppIce, this.P), (id) => Math.pow((this.P[id].skills.shooting ?? 60) / 60, 2) + (this.P[id].position === 'D' ? 0 : 0.5));
@@ -1131,7 +1131,7 @@ export class GameSim {
     if (gl) gl.shotsAgainst++;
     const time = this.clock();
     // the shot itself is one on one; the goal is filed under the manpower on the clock (never a power-play goal:
-    // the penalties already running stand — KHL rule)
+    // the penalties already running stand — hockey rule)
     const m = this.men(), strength: Strength = m[i] < m[o] ? 'SH' : m[i] === m[o] && m[i] < 5 ? '4v4' : 'EV';
     if (r.goal) {
       this.score[i]++;
@@ -1291,7 +1291,7 @@ export class GameSim {
   }
 
   /**
-   * KHL shootout: three different shooters per team; it stops as soon as one side can no longer catch up. Still level
+   * Shootout: three different shooters per team; it stops as soon as one side can no longer catch up. Still level
    * after three rounds, it goes on one pair at a time (any skater may shoot again) until a round is won.
    */
   private simSO(): GameEvent[] {
