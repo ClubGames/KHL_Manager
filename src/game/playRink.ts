@@ -164,7 +164,7 @@ export const TIMEOUT_SEC = 30;
 export type PlayOut =
   | { type: 'shot'; systems?: GameEvent['systems']; side: Side; shooter: string; goalie: string | null; outcome: 'goal' | 'save' | 'miss' | 'block'; post?: boolean; blocker?: string; assists: string[]; strength: Strength; shotType: ShotKind; x: number; y: number; xg: number; zone: ShotZone; ice: [(string | null)[], (string | null)[]] }
   | { type: 'penalty'; side: Side; player: string; /** the minutes his team plays short (a misconduct: its 10, a ДдКМ 20) */ min: number; reason: string; /** a coincidental major (a fight): the team is not short-handed */ coin?: boolean;
-      /** the KHL kind and what comes with it (10 minutes, the automatic ДдКМ of a major) */ kind?: PenKind; plus?: PenaltyCall['plus'] }
+      /** the penalty kind and what comes with it (10 minutes, the automatic ДдКМ of a major) */ kind?: PenKind; plus?: PenaltyCall['plus'] }
   /** a penalty shot taken (the foul on a breakaway): its result */
   | { type: 'penaltyShot'; side: Side; shooter: string; goalie: string | null; goal: boolean; fouler?: string; reason: string }
   /** a shootout attempt (kind 'so'): its result and the series after it */
@@ -202,12 +202,12 @@ const ZONE_MULT: Record<ShotZone, number> = { crease: 2.04, slot: 1.46, circles:
 const WINDUP: Record<ReleaseKind, number> = { wrist: .32, snap: .2, slap: .55, backhand: .3, tip: .1, pass: .24, saucer: .26 };
 const FOLLOW: Record<ReleaseKind, number> = { wrist: .45, snap: .38, slap: .5, backhand: .45, tip: .25, pass: .32, saucer: .42 };
 const NET_X = RINK.length / 2 - RINK.goalLine;
-/** Calibration of the goal chance of a shot on target (AI against AI: a save % of about .910, as in the KHL — the AI
+/** Calibration of the goal chance of a shot on target (AI against AI: a save % of about .910, as in the league — the AI
  *  takes its real chances, so the shots on net are better ones on average). */
 const GOAL_CAL = 0.62;
 /** a penalty shot / shootout attempt against the goalie's chances of a shot from the same spot in play (calibrated) */
 const PS_CAL = 5.0;
-/** The calls of the played match, in the wording of the KHL (and of the text simulation's list). */
+/** The calls of the played match, in the wording of the league (and of the text simulation's list). */
 const PEN_REASON = {
   trip: 'подножка', hook: 'задержка клюшкой', interference: 'атака игрока, не владеющего шайбой', charge: 'атака с разбега', board: 'толчок на борт', slash: 'удар клюшкой',
   hold: 'задержка соперника', high: 'игра высоко поднятой клюшкой', goalie: 'помеха вратарю', elbow: 'удар локтем', head: 'атака в голову или шею', behind: 'атака сзади',
@@ -384,13 +384,13 @@ interface Puck {
   /** who sent it on its way last and from where (the rules on a puck out of play); `defl`: it has hit something since */
   rel?: { by: Sk; x: number; y: number }; defl?: boolean;
   /**
-   * Hybrid icing (KHL rule 65) while `icing` is pending: where across the rink it was played (the faceoff dot follows
+   * Hybrid icing (rule 65) while `icing` is pending: where across the rink it was played (the faceoff dot follows
    * it), whether it has crossed the goal line and when, and the linesman's call once the race is decided (true: the
    * defender would have been first — icing as soon as the puck is over the line)
    */
   icingY?: number; icingCrossed?: boolean; icingT?: number; icingCall?: boolean;
 }
-interface Pending { side: Side; player: Sk; reason: string; min: 2 | 4 | 5; /** the KHL kind (default from min: a minor, a double minor, a major with its ДдКМ) */ kind?: PenKind; plus?: PenaltyCall['plus'];
+interface Pending { side: Side; player: Sk; reason: string; min: 2 | 4 | 5; /** the penalty kind (default from min: a minor, a double minor, a major with its ДдКМ) */ kind?: PenKind; plus?: PenaltyCall['plus'];
   /** a foul from behind on a clean breakaway: the man fouled takes a penalty shot instead of a power play */ ps?: Sk }
 /** One simulation step as recorded (and, online, streamed to the guest). */
 export type RinkFrame = Frame;
@@ -1013,7 +1013,7 @@ export class PlayRink {
   }
   private manpower(s: Side): number {
     const mine = Math.min(2, this.boxCount(s)), theirs = Math.min(2, this.boxCount((1 - s) as Side));
-    // KHL 3-on-3 overtime: a penalty gives the other team a fourth (fifth) skater instead
+    // 3-on-3 overtime: a penalty gives the other team a fourth (fifth) skater instead
     if (this.opts.kind === 'ot3') return clamp(3 + Math.max(0, theirs - mine), 3, 5);
     return 5 - mine;
   }
@@ -1144,7 +1144,7 @@ export class PlayRink {
       for (const pen of list) this.assess(pen);
     }
   }
-  /** The KHL kind of a call: given, else from its minutes (a major for a dangerous foul brings the automatic ДдКМ). */
+  /** The penalty kind of a call: given, else from its minutes (a major for a dangerous foul brings the automatic ДдКМ). */
   private callOf(pen: Pending): PenaltyCall {
     if (pen.kind) return { kind: pen.kind, reason: pen.reason, ...(pen.plus ? { plus: pen.plus } : {}) };
     if (pen.min === 5) return { kind: 'major', reason: pen.reason, plus: pen.plus ?? 'game' };
@@ -3080,7 +3080,7 @@ export class PlayRink {
    * that he gets to well before the forecheckers — out to stop it inside the trapezoid (never outside it), then he
    * leaves it for a defenceman right there, passes it up the side to an open man, or rims it out under pressure, and
    * goes back; a loose puck just out of his crease with an attacker coming for it — he jumps out at it: lies on it in
-   * his crease, knocks it away out of it (falling on a puck outside the crease is a minor in the KHL), then he is down
+   * his crease, knocks it away out of it (falling on a puck outside the crease is a minor), then he is down
    * on the ice for a moment. True while he is on such a play (his target set — or move() acting the jump out).
    */
   /** A number 0…1 for a choice that only changes how a play looks or its exact moment, from the play itself — not
@@ -3190,7 +3190,7 @@ export class PlayRink {
     p.noTouch = g; p.noTouchUntil = this.tau + 0.5; p.last = g; p.icing = null; this.released(g);
     this.play('loose', s, to ? `${g.name} отдаёт шайбу — ${to.name}` : `${g.name} выбрасывает шайбу по борту`, g);
   }
-  /** KHL: behind the goal line the goalie plays the puck only inside the trapezoid — a minor for delay of game
+  /** Behind the goal line the goalie plays the puck only inside the trapezoid — a minor for delay of game
    *  otherwise (the puck's position decides). True if he broke it. */
   private trapezoidRule(g: Sk): boolean {
     const P = loc(g.side, this.puck), behind = GOAL - P.x;
@@ -3504,7 +3504,7 @@ export class PlayRink {
         const tip = kind === 'tip' ? 1.5 : 1;
         const diff = !this.seats().length ? 1 : this.human(s) ? (this.difficulty === 'rookie' ? 1.4 : this.difficulty === 'star' ? 0.8 : 1) : (this.difficulty === 'rookie' ? 0.75 : this.difficulty === 'star' ? 1.15 : 1);
         // alone on the goalie (a penalty shot, a shootout attempt): a move of the shooter's choosing at his own pace —
-        // about three in ten go in (the KHL's and the NHL's shootouts)
+        // about three in ten go in (the league's and the NHL's shootouts)
         const solo = this.ps?.live && this.ps.shooter === a ? PS_CAL : 1;
         pg = GOAL_CAL * (1 - sv) * q * ZONE_MULT[zone] * corner * speedF * screen * move * rebound * dekeF * tip * diff * solo;
         pg = clamp(pg, 0.008, 0.8);
@@ -3749,7 +3749,7 @@ export class PlayRink {
     this.startStop('icing', zoneDot(s, p.icingY ?? p.y), 1.2, s);
   }
   /**
-   * Hybrid icing (KHL rules 65–66), watched as the puck travels: no icing if a defender could have played it on its
+   * Hybrid icing (rules 65–66), watched as the puck travels: no icing if a defender could have played it on its
    * way (or let it go on his way to the bench), if the defending goalie comes out of his crease for it, or if it hits
    * the goal frame (see puckSub); otherwise the race to the end-zone faceoff dots decides — the defender first (or too
    * close to call): icing as soon as the puck is over the goal line; the attacker first: play on. A puck rimmed round
@@ -4223,7 +4223,7 @@ export class PlayRink {
     if (this.puck.carrier?.side === a.side) this.whistlePenalty();
   }
   /**
-   * A clean breakaway fouled from behind (KHL rule: a penalty shot): the man fouled had the puck in the attacking
+   * A clean breakaway fouled from behind (rule: a penalty shot): the man fouled had the puck in the attacking
    * half, nobody but the goalie between him and the net, and the foul was a trip, a hook, a hold or a slash.
    */
   private breakaway(a: Sk, victim: Sk, reason: string): boolean {
@@ -4441,7 +4441,7 @@ export class PlayRink {
   /** The puck leaves a player's stick (or body: `defl`, not played on purpose). */
   private released(a: Sk, defl = false) { this.puck.rel = { by: a, x: a.x, y: a.y }; this.puck.defl = defl; }
   /**
-   * Out of play (KHL rules): the whistle; a faceoff at the dot nearest to where the puck was last played — but in
+   * Out of play (rules): the whistle; a faceoff at the dot nearest to where the puck was last played — but in
    * the neutral zone when the attacking team sent it out from its attacking zone. A player who sends it straight out
    * over the glass from his own zone (not touching anyone or the boards and glass on the way; not into a players'
    * bench, where there is no glass) gets a minor for delay of game, and the faceoff is in his end.

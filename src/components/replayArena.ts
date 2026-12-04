@@ -28,7 +28,7 @@ export function scoreboardBlocks(camera: T.Camera, box: T.Box3): boolean {
 
 /**
  * Static arena for the 3D goal replay, built for few draw calls:
- *  - the ice is ONE mesh with all markings painted on a canvas texture in real IIHF/KHL proportions;
+ *  - the ice is ONE mesh with all markings painted on a canvas texture in real IIHF proportions;
  *  - boards, glass, the stands and the floor are each one swept mesh around the rounded rink outline;
  *  - each goal is a handful of tubes plus one alpha-tested net mesh.
  * World space: metres, origin at centre ice, +x along the rink, +z across it, +y up.
@@ -437,7 +437,7 @@ export function buildArena(scene: T.Object3D, home: Team, away: Team, anisotropy
     [{ o: .2, y: 1.07, v: .985 }, { o: .2, y: 0, v: .985 }],
   ], 12, 20), mat(new T.MeshStandardMaterial({ map: boardTex, roughness: .5, side: T.DoubleSide })));
   boards.castShadow = false;
-  // Glass: 1.8 m along the sides, rising through the corners to 2.4 m behind the nets (as in KHL arenas).
+  // Glass: 1.8 m along the sides, rising through the corners to 2.4 m behind the nets (as in hockey arenas).
   // (none in front of the players' benches: they step over the boards there — rinkGeometry.glassTop)
   const glassTop = (x: number, z: number) => glassTopAt(x, z);
   bowl(mesh(sweep([[{ o: .1, y: 1.07, v: 0 }, { o: .1, y: glassTop, v: 1 }]], 10, 20), mat(new T.MeshStandardMaterial({ color: '#cfe8f4', transparent: true, opacity: .12, roughness: .05, metalness: .1, depthWrite: false, side: T.DoubleSide })), false));

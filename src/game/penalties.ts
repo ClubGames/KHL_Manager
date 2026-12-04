@@ -1,23 +1,23 @@
-// The kinds of penalties of the KHL rule book (Section 10 and the summary table of the KHL rules: малый, малый
-// скамеечный, двойной малый, большой — in the KHL with an automatic game misconduct for the dangerous fouls —,
+// The kinds of penalties of the hockey rule book (Section 10 and the summary table: малый, малый
+// скамеечный, двойной малый, большой — with an automatic game misconduct for the dangerous fouls —,
 // дисциплинарный, дисциплинарный до конца матча, матч-штраф, штрафной бросок) and the infractions they are given
-// for, in the KHL's own wording. Shared by the season simulation (engine.ts) and the played match (playRink.ts).
+// for, in the league's own wording. Shared by the season simulation (engine.ts) and the played match (playRink.ts).
 
 export type PenKind = 'minor' | 'bench' | 'double' | 'major' | 'misconduct' | 'game' | 'match';
 /** A call: its kind, the infraction, and what comes with it — a 10-minute misconduct (2+10) or the automatic game
  *  misconduct of a major (5 + ДдКМ). */
 export interface PenaltyCall { kind: PenKind; reason: string; plus?: 'misconduct' | 'game' }
 
-/** The kind's name in the KHL's wording. */
+/** The kind's name in the league's wording. */
 export const PEN_KIND_LABEL: Record<PenKind, string> = {
   minor: 'малый штраф', bench: 'малый скамеечный штраф', double: 'двойной малый штраф', major: 'большой штраф',
   misconduct: 'дисциплинарный штраф', game: 'дисциплинарный штраф до конца матча', match: 'матч-штраф',
 };
 /** Minutes the team plays short-handed (a misconduct leaves it at full strength; a match penalty: five minutes). */
 export const SHORT_MIN: Record<PenKind, 0 | 2 | 4 | 5> = { minor: 2, bench: 2, double: 4, major: 5, misconduct: 0, game: 0, match: 5 };
-/** Penalty minutes in the score sheet, KHL style: ДдКМ 20, match penalty 25. */
+/** Penalty minutes in the score sheet: ДдКМ 20, match penalty 25. */
 const PIM: Record<PenKind, number> = { minor: 2, bench: 2, double: 4, major: 5, misconduct: 10, game: 20, match: 25 };
-/** "Game misconduct" is far too long a name for a score sheet: the KHL writes ДдКМ. */
+/** "Game misconduct" is far too long a name for a score sheet: the league writes ДдКМ. */
 export const GM_SHORT = 'ДдКМ';
 /** A game second no match reaches: an ejected player's "end" of his penalty. */
 export const EJECT_END = 1e7;
@@ -45,10 +45,10 @@ export function penHeadline(c: PenaltyCall): string {
 }
 
 type Opt = [PenKind, PenaltyCall['plus'] | undefined, number];
-/** An infraction: its weight among all calls (KHL seasons: trips, hooks and holds lead) and the kinds it may draw. */
+/** An infraction: its weight among all calls (seasons: trips, hooks and holds lead) and the kinds it may draw. */
 interface Infraction { reason: string; w: number; kinds: Opt[]; /** a foul on a breakaway: may be a penalty shot instead */ breakaway?: boolean }
 
-/** The KHL's calls for the season simulation, weighted roughly as in a KHL season. */
+/** The league's calls for the season simulation, weighted roughly as in a season. */
 export const INFRACTIONS: Infraction[] = [
   { reason: 'подножка', w: 14, kinds: [['minor', undefined, 1]], breakaway: true },
   { reason: 'задержка клюшкой', w: 13, kinds: [['minor', undefined, 1]], breakaway: true },
@@ -84,7 +84,7 @@ export const INFRACTIONS: Infraction[] = [
   { reason: 'неспортивное поведение (скамейка)', w: .3, kinds: [['bench', undefined, 1]] },
 ];
 
-/** One call drawn as in a KHL season (`rnd` 0…1). */
+/** One call drawn as in a season (`rnd` 0…1). */
 export function drawCall(rnd: () => number = Math.random): PenaltyCall & { breakaway: boolean } {
   const total = INFRACTIONS.reduce((s, x) => s + x.w, 0);
   let r = rnd() * total, inf = INFRACTIONS[0];
@@ -94,5 +94,5 @@ export function drawCall(rnd: () => number = Math.random): PenaltyCall & { break
   return { kind: opt[0], reason: inf.reason, ...(opt[1] ? { plus: opt[1] } : {}), breakaway: !!inf.breakaway };
 }
 
-/** KHL penalty shots end in a goal about a third of the time. */
+/** Penalty shots end in a goal about a third of the time. */
 export const PENALTY_SHOT_GOAL = 0.33;

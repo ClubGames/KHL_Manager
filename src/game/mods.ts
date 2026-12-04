@@ -45,7 +45,7 @@ export interface ModEntry {
 export const modBase = (id: string) => `${MODS_ROOT}/${encodeURIComponent(id)}`;
 
 /** Ref of careers saved before mods existed: they were started from the roster that lived in mods/KHL_2627. */
-export const DEFAULT_MOD_REF: ModRef = { id: LEGACY_MOD_ID, name: 'КХЛ 2026/27', base: modBase(LEGACY_MOD_ID), roster: `${modBase(LEGACY_MOD_ID)}/roster.json` };
+export const DEFAULT_MOD_REF: ModRef = { id: LEGACY_MOD_ID, name: 'Лига 2026/27', base: modBase(LEGACY_MOD_ID), roster: `${modBase(LEGACY_MOD_ID)}/roster.json` };
 
 /** The mod of a career (the pre-mods roster folder for careers saved before mods existed). */
 export function careerMod(s: Pick<GameState, 'mod'> | null | undefined): ModRef {

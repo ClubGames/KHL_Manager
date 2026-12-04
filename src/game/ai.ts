@@ -89,7 +89,7 @@ export function autoLineup(ids: string[], P: Record<string, Player>, opts?: Line
   Object.assign(L, buildSpecialUnits(L, P));
   L.starterG = G[0]?.id ?? null;
   L.backupG = G[1]?.id ?? null;
-  // KHL U20 young-player limiters (13th forward & 7th defenseman)
+  // U20 young-player limiters (13th forward & 7th defenseman)
   L.u20F = F.filter((p) => !used.has(p.id) && isU20ForwardLimiter(p)).sort(byOvr)[0]?.id ?? null;
   L.u20D = D.filter((p) => !used.has(p.id) && isU20DefenseLimiter(p)).sort(byOvr)[0]?.id ?? null;
   return L;
@@ -180,7 +180,7 @@ export function sanitizeLineup(L: Lineup, ids: string[], P: Record<string, Playe
   const pkUsed = new Set(out.pk1.filter((x): x is string => !!x));
   out.pk2 = unit(L.pk2, 4, [...fDef.slice(2), ...dDef.slice(2), ...fDef, ...dDef], pkUsed);
 
-  // KHL U20 young-player limiters (13th forward & 7th defenseman)
+  // U20 young-player limiters (13th forward & 7th defenseman)
   if (L.u20F && ok(L.u20F) && !used.has(L.u20F) && isU20ForwardLimiter(P[L.u20F])) {
     out.u20F = L.u20F;
     used.add(L.u20F);

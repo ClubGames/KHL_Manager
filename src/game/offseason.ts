@@ -118,7 +118,7 @@ export function startOffseason(state: GameState): OffseasonPlan {
     ensureCaptains(t, P);
   }
 
-  // 4. Reverse-standings KHL Junior Draft & MHL Academy Graduation
+  // 4. Reverse-standings Junior Draft & MHL Academy Graduation
   const orderWorstFirst = [...state.teamOrder].sort((a, b) => compareTeams(state.teams[b], state.teams[a]));
   const draft = createJuniorDraft(state, orderWorstFirst);
   addNews(

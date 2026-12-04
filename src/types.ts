@@ -163,7 +163,7 @@ export interface Player {
   overall: number;
   potential: number;
   skills: Skills;
-  /** years = seasons left including the current one; twoWay = KHL/VHL two-way deal (free VHL moves without waivers); next = extension */
+  /** years = seasons left including the current one; twoWay = top-league/VHL two-way deal (free VHL moves without waivers); next = extension */
   contract: { salary: number; years: number; twoWay?: boolean; bonuses?: ContractBonus[]; next?: { salary: number; years: number; twoWay?: boolean; bonuses?: ContractBonus[] } };
   /** negotiation state for the current window: patience, interest won by pitches, pitches already used */
   talks?: { key: string; left: number; boost?: number; pitched?: PlayerPitch[]; promise?: boolean; notes?: string[] };
@@ -183,9 +183,9 @@ export interface Player {
   inVhl?: boolean;
   /** No-Move Clause (запрет на обмен и драфт отказов) */
   nmc?: boolean;
-  /** KHL club holding RFA sports rights (for players < 28) */
+  /** Top-league club holding RFA sports rights (for players < 28) */
   rightsTeamId?: string | null;
-  /** placed in KHL Long-Term Injured Reserve (ДСБТ — 14+ day injury, 100% cap relief) */
+  /** placed in Long-Term Injured Reserve (ДСБТ — 14+ day injury, 100% cap relief) */
   inLtir?: boolean;
   /** cleared to play «на уколах» in playoffs despite a minor (<=6 day) injury */
   playingThroughInjury?: boolean;
@@ -207,9 +207,9 @@ export interface Lineup {
   pk2: (string | null)[];
   starterG: string | null;
   backupG: string | null;
-  /** KHL U20 young-player extra match slot: 13th forward */
+  /** U20 young-player extra match slot: 13th forward */
   u20F?: string | null;
-  /** KHL U20 young-player extra match slot: 7th defenseman */
+  /** U20 young-player extra match slot: 7th defenseman */
   u20D?: string | null;
 }
 
@@ -276,7 +276,7 @@ export interface Team {
   uniforms?: { home?: TeamUniform; away?: TeamUniform; alternates?: TeamUniform[] };
   /** Presentation-only copy used by a match; never changes club colours. */
   matchUniform?: UniformColors;
-  /** Optional custom logo URL or relative path (KHL clubs use built-in logos automatically). */
+  /** Optional custom logo URL or relative path (clubs use built-in logos automatically). */
   logo?: string;
   budget: number;
   players: string[];
@@ -350,7 +350,7 @@ export interface GameEvent {
   goalie?: string | null;
   /** penalty minutes of this penalty */
   pim?: number;
-  /** the KHL kind of the penalty (minor, bench minor, double minor, major, misconduct, game misconduct, match penalty) */
+  /** the penalty kind (minor, bench minor, double minor, major, misconduct, game misconduct, match penalty) */
   penKind?: 'minor' | 'bench' | 'double' | 'major' | 'misconduct' | 'game' | 'match';
   /** the penalized player takes no further part in the match */
   ejected?: boolean;
@@ -544,8 +544,8 @@ export interface HallOfFameEntry {
 
 export interface DraftProspectMeta {
   id: string;
-  /** «Готов к КХЛ» is the stored value (saves keep it); the UI shows it with the career's league name. */
-  tag: 'Топ-проспект' | 'Готов к КХЛ' | 'Выпускник МХЛ' | 'Тёмная лошадка';
+  /** «Готов к Лиге» is the stored value (older saves keep «Готов к КХЛ»); the UI shows it with the career's league name. */
+  tag: 'Топ-проспект' | 'Готов к Лиге' | 'Готов к КХЛ' | 'Выпускник МХЛ' | 'Тёмная лошадка';
   grade: string;
   potRange: [number, number];
   school: string;
@@ -600,7 +600,7 @@ export interface LeagueInfo {
   season: string;
   gamesPerTeam: number;
   salaryCap: number;
-  /** max foreign (non-EAEU) players for Russian KHL clubs (default 5) */
+  /** max foreign (non-EAEU) players for Russian clubs (default 5) */
   foreignLimit?: number;
 }
 
@@ -660,7 +660,7 @@ export interface GameState {
   announcedWindows?: string[];
   /** league & club Hall of Fame of retired legends */
   hallOfFame?: HallOfFameEntry[];
-  /** active 48-hour KHL waiver wire entries */
+  /** active 48-hour waiver wire entries */
   waivers?: WaiverItem[];
   /** incoming RFA offer sheets awaiting the user's decision */
   rfaOffers?: RfaOfferSheet[];
@@ -677,7 +677,7 @@ export interface GameState {
   facesSynced?: boolean;
   /** season whose `Player.seasonSplits` are being kept (older saves lack it and get the splits rebuilt) */
   splitsSeason?: string;
-  /** KHL All-Star Weekend result for the current season */
+  /** All-Star Weekend result for the current season */
   allStar?: AllStarResult | null;
   /**
    * League calendar events from the mod's schedule.json `events` (pauses, All-Star, trade deadline, moratorium…),

@@ -8,7 +8,7 @@ import { scoutingMaxSpread } from './medical';
 import { activeKhlCount, MAX_VHL_PLAYERS, vhlCount } from './khlRules';
 import { LG } from '../brand';
 
-/** KHL young-player extra match roster limit ("лимитчик" U20, domestic/EAEU skater). */
+/** Young-player extra match roster limit ("лимитчик" U20, domestic/EAEU skater). */
 export const U20_MAX_AGE = 20;
 
 export function isU20Limiter(p: Player | null | undefined): boolean {
@@ -145,7 +145,7 @@ export function processVeteranRetirements(
   return retiredThisYear;
 }
 
-/* ---------------- MHL Graduation & KHL Junior Draft ---------------- */
+/* ---------------- MHL Graduation & Junior Draft ---------------- */
 
 // invented names and junior clubs only (src/game/fictionalNames.ts)
 const INT_NAMES = Object.entries(INTL);
@@ -197,7 +197,7 @@ function rookieSalary(ovr: number, pot: number): number {
 }
 
 /**
- * Generate a 52-player KHL Junior Draft / MHL Academy class and reverse-standings 2-round draft state.
+ * Generate a 52-player Junior Draft / MHL Academy class and reverse-standings 2-round draft state.
  */
 export function createJuniorDraft(state: GameState, orderWorstFirst: string[]): JuniorDraftState {
   const count = Math.max(48, orderWorstFirst.length * 2 + 8);
@@ -235,7 +235,7 @@ export function createJuniorDraft(state: GameState, orderWorstFirst: string[]): 
     usedNames.add(name);
 
     const age = i < 10 ? randInt(17, 18) : randInt(17, 19);
-    // Top of the class has franchise blue-chips; middle has solid KHL regulars & sleepers
+    // Top of the class has franchise blue-chips; middle has solid league regulars & sleepers
     let baseOvr: number;
     let pot: number;
     let tag: DraftProspectMeta['tag'];
@@ -246,7 +246,7 @@ export function createJuniorDraft(state: GameState, orderWorstFirst: string[]): 
     } else if (i < 16) {
       baseOvr = randInt(64, 70);
       pot = randInt(80, 87);
-      tag = baseOvr >= 68 ? 'Готов к КХЛ' : 'Топ-проспект';
+      tag = baseOvr >= 68 ? 'Готов к Лиге' : 'Топ-проспект';
     } else if (i % 7 === 0) {
       baseOvr = randInt(59, 64);
       pot = randInt(81, 88);
@@ -254,7 +254,7 @@ export function createJuniorDraft(state: GameState, orderWorstFirst: string[]): 
     } else {
       baseOvr = randInt(60, 67);
       pot = randInt(74, 83);
-      tag = baseOvr >= 66 ? 'Готов к КХЛ' : 'Выпускник МХЛ';
+      tag = baseOvr >= 66 ? 'Готов к Лиге' : 'Выпускник МХЛ';
     }
     pot = Math.max(pot, baseOvr + 4);
 
@@ -396,7 +396,7 @@ export function executeSingleDraftPick(state: GameState, draft: JuniorDraftState
       p.inVhl = true;
       team.players.push(p.id);
     } else {
-      // Both KHL (30) and VHL (10) rosters are full: club retains RFA sports rights
+      // Both top-league (30) and VHL (10) rosters are full: club retains RFA sports rights
       p.teamId = null;
       if (!state.freeAgents.includes(p.id)) state.freeAgents.push(p.id);
     }

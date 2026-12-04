@@ -18,7 +18,7 @@ import { boardsSide, foPlaces, foSpot } from './faceoffFormation';
  * Nobody moves faster than physics allows and there are no teleports. Attackers normally tag up and stay
  * onside; now and then a forward jumps the blue line too early, the linesman whistles the offside and the
  * puck is dropped at the neutral-zone dot outside that blue line. The game clock stops at every whistle
- * until the puck is dropped. The rink has real IIHF/KHL proportions (see rinkGeometry.ts).
+ * until the puck is dropped. The rink has real IIHF proportions (see rinkGeometry.ts).
  *
  * Special teams: on the power play the team sets up in the zone (1-3-1, or the umbrella for a shooting team)
  * and moves the puck around the perimeter to keep it in the zone; the penalty killers hold a box (a triangle

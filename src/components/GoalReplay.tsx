@@ -22,7 +22,7 @@ const fmtSeconds = (s: number) => (s >= 60 ? `${Math.floor(s / 60)} мин ${Mat
 /** «→ where» for the apps (a file path / the shared folder); the browser's own download bar says it already. */
 const savedTo = (where: string) => (where === 'загрузки браузера' ? '' : ` → ${where}`);
 
-/** KHL-style TV graphics over the replay: score bug with the running game clock, «ПОВТОР» tag, goal lower third. */
+/** TV-style graphics over the replay: score bug with the running game clock, «ПОВТОР» tag, goal lower third. */
 function BroadcastGraphics({ b, clip, time, home, away, scorer, number, assists, big, flat }: {
   b: Broadcast; clip: ReplayClip; time: number; home: Team; away: Team; scorer?: string; number?: number; assists?: string; big: boolean; flat: boolean;
 }) {

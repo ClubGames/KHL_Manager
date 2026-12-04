@@ -1,6 +1,7 @@
 import { FaceoffWait } from './faceoffWait';
 import { SkateTracks } from './skateTracks';
-import { countRenderedFrame } from './frameStats';
+import { countRenderedFrame, readFrameStats } from './frameStats';
+import { buildLoadSample, recordLoadSample } from './loadMetrics';
 import { createAdaptiveGovernor } from './adaptiveResolution';
 import { drawTechnique } from './stickGrip';
 import { liveReception } from './stickReception';
@@ -1425,6 +1426,8 @@ export function LiveScene3D(props: Props) {
           const changed = governor.observe(dt, now);
           if (changed !== null && renderer) { renderer.setPixelRatio(changed); resize(); }
         }
+        const fs = readFrameStats();
+        if (renderer) recordLoadSample(buildLoadSample(renderer, now, fs.frames, fs.source, fs.is3d, dt, preset.adaptive ? governor.ratio() : renderer.getPixelRatio()));
         raf = requestAnimationFrame(tick);
       };
       // The arena's shaders compile in the background; the first frame waits for them (at most 3 s).

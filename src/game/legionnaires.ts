@@ -2,7 +2,7 @@ import type { Lineup, Player, Team } from '../types';
 
 export const DEFAULT_FOREIGN_LIMIT = 5;
 
-/** Citizens of Russia and EAEU countries are not counted as legionnaires in Russian KHL clubs. */
+/** Citizens of Russia and EAEU countries are not counted as legionnaires in Russian clubs. */
 const EAEU_COUNTRIES = new Set([
   '',
   '-',
@@ -27,7 +27,7 @@ const EAEU_COUNTRIES = new Set([
   'kyrgyzstan',
 ]);
 
-/** Non-Russian KHL clubs are not bound by the Russian Ministry of Sport 5-legionnaire cap. */
+/** Non-Russian clubs are not bound by the Russian Ministry of Sport 5-legionnaire cap. */
 const FOREIGN_CLUB_CITIES = [
   'минск',
   'minsk',
@@ -105,7 +105,7 @@ export function countryCode(country: string | undefined): string {
 }
 
 /**
- * Maximum number of legionnaires allowed for this club, or `null` if the club is a non-Russian KHL member
+ * Maximum number of legionnaires allowed for this club, or `null` if the club is a non-Russian league member
  * exempt from the Russian legionnaire limit.
  */
 export function teamForeignLimit(

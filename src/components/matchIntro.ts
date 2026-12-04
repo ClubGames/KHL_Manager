@@ -3,7 +3,7 @@ import { COACH_DX, COACH_Z, gateDoor, OFFICIALS_DOOR_X, TUNNEL, BENCH } from './
 import { faceoffCamera, FACEOFF_CAM } from './liveShow';
 
 /**
- * The teams take the ice before the first period (3D), the way a KHL broadcast shows it:
+ * The teams take the ice before the first period (3D), the way a hockey broadcast shows it:
  *
  *  1. the lights go down and the laser show starts; the four officials walk out of their corridor (across the ice
  *     from the benches) through their door and skate to the red line;
@@ -156,7 +156,7 @@ export function homeEnd(skaters: IntroSkater[], side: 0 | 1): 1 | -1 {
   const mx = list.reduce((a, s) => a + s.x, 0) / Math.max(1, list.length);
   return mx >= 0 ? 1 : -1;
 }
-/** The order a team comes out in: the starting goalie first (as in the KHL), the skaters, the backup goalie last. */
+/** The order a team comes out in: the starting goalie first (as in hockey), the skaters, the backup goalie last. */
 export function lineup(skaters: IntroSkater[], side: 0 | 1) {
   const own = skaters.filter(s => s.side === side);
   return [...own.filter(s => s.goalie && s.start), ...own.filter(s => !s.goalie), ...own.filter(s => s.goalie && !s.start)];

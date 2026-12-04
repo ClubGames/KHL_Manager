@@ -841,7 +841,7 @@ function applyRecord(t: Team, gf: number, ga: number, beyond: boolean, so: boole
   r.ga += ga;
   let code: string;
   if (win) {
-    // KHL: any win is worth 2 points (regulation, overtime or shootout); an OT/SO loss is worth 1.
+    // Any win is worth 2 points (regulation, overtime or shootout); an OT/SO loss is worth 1.
     r.points += 2;
     if (!beyond) {
       r.w++;
@@ -1149,7 +1149,7 @@ function postDay(state: GameState) {
     }
   }
 
-  // KHL All-Star Weekend (Неделя Звёзд КХЛ: Запад vs Восток + Конкурс мастерства)
+  // All-Star Weekend (Неделя Звёзд: Запад vs Восток + Конкурс мастерства)
   if (state.phase === 'season' && !state.allStar && regLen >= 24 && state.day === allStarDay(state, regLen)) {
     const asg = simulateAllStarWeekend(state);
     if (asg) {
@@ -1185,7 +1185,7 @@ function postDay(state: GameState) {
     }
   }
 
-  // Process 48-hour KHL waivers
+  // Process 48-hour waivers
   if (state.waivers && state.waivers.length > 0) {
     const worstFirst = [...rankAll(state)].reverse();
     processDailyWaivers(
@@ -1201,7 +1201,7 @@ function postDay(state: GameState) {
     }
   }
 
-  // Occasional AI veteran waiver placement during regular season to keep the KHL waiver wire active
+  // Occasional AI veteran waiver placement during regular season to keep the waiver wire active
   if (state.phase === 'season' && state.day > 6 && state.day % 9 === 0 && (state.waivers?.length ?? 0) < 3) {
     const aiTeams = state.teamOrder.filter((id) => id !== state.userTeamId && state.teams[id].players.length >= 23);
     if (aiTeams.length) {
@@ -1924,7 +1924,7 @@ export function offerContract(id: string, salary: number, years: number, withNmc
   return out;
 }
 
-/** Send a player to the VHL farm club (directly if <= 22 or offseason; via 48h KHL waivers if 23+ in season). */
+/** Send a player to the VHL farm club (directly if <= 22 or offseason; via 48h waivers if 23+ in season). */
 export function sendToVhlOrWaivers(playerId: string): string | null {
   let err: string | null = null;
   store.update((state) => {
@@ -2258,7 +2258,7 @@ export function startNewSeason() {
   store.update((state) => beginNewSeason(state));
 }
 
-/* ---------------- KHL LTIR (ДСБТ), Playoff «На уколах» & Club Facilities ---------------- */
+/* ---------------- LTIR (ДСБТ), Playoff «На уколах» & Club Facilities ---------------- */
 
 export function placePlayerInLtir(playerId: string): string | null {
   let err: string | null = null;

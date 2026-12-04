@@ -258,7 +258,7 @@ export function ShotMap({
 
             {/* Rink markings */}
             {/* Goal lines */}
-            {/* Real IIHF/KHL proportions: 200 × 100 units = 60 × 30 m */}
+            {/* Real IIHF proportions: 200 × 100 units = 60 × 30 m */}
             <line x1="13.3" y1="2" x2="13.3" y2="98" stroke="#EF4444" strokeOpacity="0.45" strokeWidth="0.7" />
             <line x1="186.7" y1="2" x2="186.7" y2="98" stroke="#EF4444" strokeOpacity="0.45" strokeWidth="0.7" />
             {/* Blue lines */}

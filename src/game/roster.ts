@@ -215,7 +215,7 @@ export function normalizePlayer(raw: any, teamId: string | null, idx: number, pr
 const WEST_DIVISIONS = ['бобров', 'тарасов', 'bobrov', 'tarasov'];
 const EAST_DIVISIONS = ['харламов', 'чернышёв', 'чернышев', 'kharlamov', 'chernyshev', 'chernyshov'];
 
-/** Conference from the roster file: accepts «Восток», «Восточная конференция», "East", "E"…; falls back to the KHL division name. */
+/** Conference from the roster file: accepts «Восток», «Восточная конференция», "East", "E"…; falls back to the division name. */
 export function detectConference(raw: unknown, division: unknown): Conference | null {
   const s = String(raw ?? '').trim().toLowerCase();
   if (s.includes('вост') || s.includes('east') || s === 'e' || s === 'в') return 'Восток';

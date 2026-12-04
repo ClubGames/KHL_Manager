@@ -195,7 +195,7 @@ interface Ctx {
   T: Team;
   P: Record<string, Player>;
   L: Lineup;
-  /** KHL roster (no VHL) and VHL players */
+  /** Top-league roster (no VHL) and VHL players */
   mine: Player[];
   vhl: Player[];
   healthy: Player[];

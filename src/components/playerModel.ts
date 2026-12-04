@@ -1356,6 +1356,9 @@ export class PlayerFigure {
       const fingers = X.clone().multiplyScalar(sd === 'L' ? 1 : -1)
         .applyQuaternion(restInv).applyQuaternion(wq(hand, new T.Quaternion()));
       const bias = (sd === this.topSd ? this.gripProfile.topRoll : this.gripProfile.lowRoll) * this.hand * sgn;
+      // Keep the authored wrap cue of the late contact solver identical to this
+      // pose-pass cue, so the displayed glove rolls to the same side of the hold.
+      this.wrapBiasAt[sd] = { t: this.handClock ?? 0, v: bias };
       const roll = gripPalmRoll(tgtDir, fingers, a, bias) * k;
       if (Math.abs(roll) > 1e-4) this.rotWorld(hand, tgtDir, roll);
     }

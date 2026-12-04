@@ -118,7 +118,7 @@ export function drawGraphics(ctx: CanvasRenderingContext2D, w: number, h: number
     ctx.fillStyle = fg; ctx.textAlign = 'left'; ctx.fillText(text, x0 + 14 * u, y + ph / 2 + 1 * u);
     return pw;
   };
-  // KHL-style score bug, top left: [КХЛ | ▌HOME (БОЛ) score | ▌AWAY score | period clock].
+  // TV-style score bug, top left: [league | ▌HOME (БОЛ) score | ▌AWAY score | period clock].
   const x = 40 * u, y = 36 * u, bh = 58 * u, b = g.broadcast;
   const seg = (text: string, px: number) => { ctx.font = font(px); return ctx.measureText(text).width; };
   const st = (ti: 0 | 1) => { const v = b?.strength[ti]; if (!v || !b) return ''; const pc = v !== 'en' ? ppClockAt(b, clip, shot.time) : ''; return pc ? `${STRENGTH_TEXT[v]} ${pc}` : STRENGTH_TEXT[v]; };
@@ -178,7 +178,7 @@ export function drawGraphics(ctx: CanvasRenderingContext2D, w: number, h: number
   }
   // Watermark.
   ctx.textAlign = 'right'; ctx.font = font(20, 500); ctx.fillStyle = 'rgba(255,255,255,.55)';
-  ctx.fillText('KHL Manager · 3D-повтор', w - 40 * u, h - 34 * u);
+  ctx.fillText('Хоккейный менеджер · 3D-повтор', w - 40 * u, h - 34 * u);
   ctx.restore();
 }
 

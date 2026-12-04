@@ -282,7 +282,7 @@ export function Club() {
         )}
       </Panel>
 
-      {/* KHL All-Star Weekend (Неделя Звёзд КХЛ) */}
+      {/* All-Star Weekend (Неделя Звёзд) */}
       <Panel
         title={`★ Неделя Звёзд ${LG()} (Запад vs Восток)`}
         right={

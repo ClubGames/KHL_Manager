@@ -5,18 +5,18 @@ export interface ClubPalette {
   secondaryColor: string;
   /** Third signature color from the real club logo (bottom jersey/shield bar & dark-UI accent). */
   accentColor: string;
-  /** Bundled transparent 160x160 RGBA logo of the KHL_2627 mod (public/mods/KHL_2627/logos/). */
+  /** Bundled transparent 160x160 RGBA logo of the mod (public/mods/HL_2627/logos/). */
   logo?: string;
-  /** Official KHL CDN 200x200 transparent PNG fallback (when standalone HTML is opened without logos/). */
+  /** Official CDN 200x200 transparent PNG fallback (when standalone HTML is opened without logos/). */
   khlCdnLogo?: string;
 }
 
 /**
- * Official current KHL club logo palettes & real transparent logos (2025/26–2026/27 brand identities),
- * plus classic KHL clubs for custom/historical rosters.
+ * Official current club logo palettes & real transparent logos (2025/26–2026/27 brand identities),
+ * plus classic clubs for custom/historical rosters.
  */
 export const OFFICIAL_KHL_PALETTES: Record<string, ClubPalette> = {
-  // === Current 22 KHL clubs ===
+  // === Current 22 clubs ===
   avangard: {
     primaryColor: '#C41E24',
     secondaryColor: '#FFE066',
@@ -172,7 +172,7 @@ export const OFFICIAL_KHL_PALETTES: Record<string, ClubPalette> = {
     khlCdnLogo: 'https://img.khl.ru/teams/ru/1436/568/200.png?u=2026',
   },
 
-  // === Additional / historical KHL clubs & alternate IDs ===
+  // === Additional / historical clubs & alternate IDs ===
   vityaz: {
     primaryColor: '#D50032',
     secondaryColor: '#FFFFFF',
@@ -299,7 +299,7 @@ export function getOfficialClubPalette(ref: {
  * Ordered list of candidate logo image URLs for a club:
  * 1) Custom `team.logo` from roster.json (if specified),
  * 2) Local bundled transparent crest `./mods/KHL_2627/logos/<club>.png`,
- * 3) Official KHL CDN 200x200 PNG fallback (for standalone HTML without `logos/`).
+ * 3) Official CDN 200x200 PNG fallback (for standalone HTML without `logos/`).
  */
 export function getClubLogoSources(ref: {
   id?: string;
@@ -357,7 +357,7 @@ const LEGACY_PRIMARY_SET = new Set([
 ]);
 
 /**
- * Upgrades pre-update placeholder colors in existing saves to official KHL logo colors,
+ * Upgrades pre-update placeholder colors in existing saves to official logo colors,
  * while leaving custom user-defined club colors untouched.
  */
 export function upgradeLegacyClubColors<

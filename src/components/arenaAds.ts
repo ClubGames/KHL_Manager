@@ -1,6 +1,6 @@
 /**
  * The author's channels advertised in the arena: panels on the boards and logos painted under the ice (the neutral
- * zones), as real KHL rinks carry their sponsors. Drawn with canvas paths (no image files: nothing to load, never a
+ * zones), as real arenas carry their sponsors. Drawn with canvas paths (no image files: nothing to load, never a
  * tainted canvas), each into any rectangle — a wide one lays the logo beside the words, a squarer one above them.
  */
 

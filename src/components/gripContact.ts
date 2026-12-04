@@ -78,7 +78,8 @@ type ContactInput = {
 
 /** Parallel-transport the displayed glove channel with the common rod. Roll
  * toward the authored palm cue around that axis, bounded independently. A
- * ±axis sign is chosen from the last DISPLAYED glove, never the reset T-pose. */
+ * ±axis sign is chosen from the last DISPLAYED glove, never the reset T-pose.
+ */
 function orientArm(arm: GripArm, aim: Vector3, previous: Quaternion | undefined, dt: number) {
   const localAxis = arm.axis.clone().applyQuaternion(arm.orientation.clone().invert());
   const old = previous && dt > 0 ? previous : arm.orientation;
@@ -126,10 +127,10 @@ export function solveGripContact(input: ContactInput) {
   // per-frame upper bound: that inverted interval snapped wrists on entry.
   const bounds: [number, number] = previous && dt > 0
     ? [Math.max(Math.min(minGap, previous.gap + 1.6 * dt), previous.gap - 1.6 * dt), Math.min(GRIP.far, previous.gap + 1.6 * dt)] : [minGap, GRIP.far];
-  let best: { fit: ReturnType<typeof fitGripContact>; targets: Vector3[]; poles: Vector3[]; orientations: Quaternion[]; cost: number; error: number } | undefined;
   const alternatives = [direction];
   for (const axis of [new Vector3(1, 0, 0), new Vector3(0, 1, 0), new Vector3(0, 0, 1)])
     for (const turn of [-GRIP_WRIST.steer, GRIP_WRIST.steer]) alternatives.push(direction.clone().applyAxisAngle(axis, turn));
+  let best: { fit: ReturnType<typeof fitGripContact>; targets: Vector3[]; poles: Vector3[]; orientations: Quaternion[]; cost: number; error: number } | undefined;
   for (const desired of alternatives) {
     for (const alpha of previous && dt > 0 ? [1, .875, .75, .625, .5, .375, .25, .125, 0] : [1]) {
       const at = previous && dt > 0 ? previous.top.clone().lerp(top, alpha) : top.clone();

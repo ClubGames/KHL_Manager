@@ -1,11 +1,12 @@
 // Run: npx tsx scripts/stick-grip-test.ts
 import assert from 'node:assert/strict';
-import { GRIP_LIMITS, STICK_GRIPS, sampleStickGrip } from '../src/components/stickGrip';
+import { GRIP_LIMITS, STICK_GRIPS, WRAP_LOW, WRAP_TOP, sampleStickGrip } from '../src/components/stickGrip';
 const snapshot = JSON.stringify(STICK_GRIPS);
 assert.deepEqual(sampleStickGrip(), STICK_GRIPS.carry);
 for (const [name, p] of Object.entries(STICK_GRIPS)) {
   assert.ok(p.gap >= GRIP_LIMITS.near && p.gap <= GRIP_LIMITS.far, name);
-  assert.ok(Math.abs(p.topRoll) <= .05 && Math.abs(p.lowRoll) <= .05, name);
+  // The base wrap puts each hand on its side of the hold; per-action deltas stay small.
+  assert.ok(Math.abs(p.topRoll - WRAP_TOP) <= .05 && Math.abs(p.lowRoll - WRAP_LOW) <= .05, name);
   assert.ok(p.lowerWrap >= 0 && p.lowerWrap <= 1, name);
   for (const v of [p.topPole, p.lowPole]) assert.ok(Math.hypot(...v) > .5 && v.every(Number.isFinite), name);
 }

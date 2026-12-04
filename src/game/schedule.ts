@@ -28,7 +28,7 @@ function seasonRng(seed: number) {
 export function seasonLayout(gamesPerTeam: number, season = '2025/26'): { days: number; start: number; breaks: [number, number][] } {
   const year = seasonStartYear(season);
   if (gamesPerTeam < 40) return { days: Math.max(1, Math.round(gamesPerTeam * 2.6)), start: 0, breaks: [] };
-  // KHL opens on the first Saturday from September 3rd (5 Sep 2026) and closes around 20 March.
+  // The season opens on the first Saturday from September 3rd (5 Sep 2026) and closes around 20 March.
   let start = 2;
   while (new Date(year, 8, 1 + start).getDay() !== 6) start++;
   const days = start + Math.round(gamesPerTeam * 2.9);
@@ -41,8 +41,8 @@ export function seasonLayout(gamesPerTeam: number, season = '2025/26'): { days: 
 }
 
 /**
- * Pairings for one regular season, KHL style: everyone meets everyone twice (home and away), clubs of the
- * same conference meet twice more, and the remaining games (6 of 68 in the KHL) go to extra opponents
+ * Pairings for one regular season: everyone meets everyone twice (home and away), clubs of the
+ * same conference meet twice more, and the remaining games (6 of 68) go to extra opponents
  * picked by the league — division rivals first, then the rest of the conference. Home/away is balanced.
  */
 export function buildMatchups(teams: ScheduleTeam[], gamesPerTeam: number, rand: () => number = Math.random): [string, string][] {
@@ -101,7 +101,7 @@ export function buildMatchups(teams: ScheduleTeam[], gamesPerTeam: number, rand:
 }
 
 /**
- * Realistic KHL regular-season calendar on consecutive dates from September 1 (day 0):
+ * Realistic regular-season calendar on consecutive dates from September 1 (day 0):
  * conference-aware pairings (see buildMatchups), opening on the first September Saturday and running to
  * about 20 March with national-team and All-Star pauses. Every club plays roughly every other or third
  * day, never twice on one date and almost never on consecutive days; home stands and road trips last

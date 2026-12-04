@@ -125,7 +125,7 @@ export function netRipple(pan = 0) {
   tone(e, { t, f: 1180, env: { d: .5 }, gain: .08, pan });
 }
 
-/** The goal horn: a deep, slightly rough brass chord swelling in, held, dying away (the ship-horn of the KHL arenas). */
+/** The goal horn: a deep, slightly rough brass chord swelling in, held, dying away (the ship-horn of hockey arenas). */
 export function goalHorn(seconds = 3.2) {
   const e = audio(); if (!e) return;
   const t = e.ctx.currentTime + .02;

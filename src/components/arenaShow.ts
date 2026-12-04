@@ -3,7 +3,7 @@ import { RINK } from '../game/rinkGeometry';
 
 /**
  * The arena show of the 3D match: laser beams from the lighting rigs and the corners of the bowl sweeping over
- * the ice (and their dots on it), a projection on the ice (rings and rays in the clubs' colours, as KHL arenas
+ * the ice (and their dots on it), a projection on the ice (rings and rays in the clubs' colours, as arenas
  * do before the game), two follow spots, and the crowd's phone lights and camera flashes twinkling in the
  * stands. Everything is additive, unlit and cheap — a handful of draw calls: the show is on for the teams'
  * entrance and flares up briefly for a home goal; the flashes in the stands are always there (faintly).
