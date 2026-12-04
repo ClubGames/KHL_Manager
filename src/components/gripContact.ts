@@ -6,7 +6,12 @@ import { GRIP_LIMITS as GRIP } from './stickGrip';
  * Pronation about that direction is independent and still profile-driven. */
 export const GRIP_WRIST = { preferred: 1.1, limit: 1.45, refine: 1.35, steer: .08 } as const;
 
-export type GripArm = { shoulder: Vector3; wrist: Vector3; offset: Vector3; min: number; max: number; a: number; b: number; elbow: Vector3; orientation: Quaternion; axis: Vector3 };
+export type GripArm = { shoulder: Vector3; wrist: Vector3; offset: Vector3; min: number; max: number; a: number; b: number; elbow: Vector3; orientation: Quaternion; axis: Vector3;
+  /** Authored roll about the shaft (radians): the per-hand wrap cue — the lower hand
+   * rolls under the stick, the upper hand over the top-outer face. The roll target and
+   * the wrist cone both measure against it, so the displayed glove follows the cue
+   * while the elbow is still free to keep the metacarpal inside the wrist's cone. */
+  wrapBias?: number };
 
 /** Solve a common rigid grip, not two independent wrist targets. Translation
  * and axial sliding preserve both palm contacts while satisfying reach/body
@@ -90,6 +95,10 @@ function orientArm(arm: GripArm, aim: Vector3, previous: Quaternion | undefined,
   const project = (v: Vector3) => v.clone().addScaledVector(targetAxis, -v.dot(targetAxis));
   const from = project(palm), to = project(approach), conditioning = from.length() * to.length();
   if (conditioning > .02) {
+    // The authored wrap turns the roll target round the shaft: the hand follows its
+    // own side of the hold (bottom under, top over the outer face) instead of the
+    // forearm's line alone, while the cone below still bounds the wrist against it.
+    if (arm.wrapBias) to.applyAxisAngle(targetAxis, arm.wrapBias);
     const angle = Math.atan2(targetAxis.dot(from.clone().cross(to)), from.dot(to));
     const axial = palm.dot(targetAxis) * approach.dot(targetAxis);
     const tolerance = Math.acos(Math.max(-1, Math.min(1, (Math.cos(GRIP_WRIST.preferred) - axial) / conditioning)));

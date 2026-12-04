@@ -339,6 +339,11 @@ export class PlayerFigure {
   private handClock: number | undefined;
   /** the forearm's roll last frame, each hand and each of holdOn's two passes ('L0', 'R1', …) */
   private wrapRoll: Record<string, number> = {};
+  /** the wrap cue actually applied this frame, eased toward the profile's bias so a
+   * newly authored grip turns the hands over at the turn's pace instead of landing
+   * all at once (a full-turn cue in one frame spikes the contact solve's wrist error
+   * and the fit answers by swinging the stick to suit the hands). */
+  private wrapBiasAt: Record<'L' | 'R', { t: number; v: number }> = { L: { t: 0, v: 0 }, R: { t: 0, v: 0 } };
   /** an arm's reach (shoulder to wrist, straight) */
   private armLen = .56;
   /** Upright stick work only: falls, goalies and fights have their own contact constraints. */
@@ -2182,6 +2187,10 @@ export class PlayerFigure {
         // Quiet ready also keeps ~30° flexion instead of locking the lower arm
         // at its reach limit. Ease back to full reach for skating/actions.
         return { shoulder, wrist, offset: palm(sd).sub(wrist), min: Math.sqrt(a * a + b * b - 2 * a * b * Math.SQRT1_2) + .002, max: (a + b) * lerp(.995, .965, ready), a, b, elbow,
+          // The same wrap cue `wrap()` applies in the pose pass, so the displayed
+          // roll targets the profile's side of the hold and the cone bounds the
+          // wrist against THAT, not against the bare forearm line.
+          wrapBias: this.wrapBiasAt[sd].v,
           orientation: new T.Quaternion().copy(inv).multiply(wq(this.bones['Hand' + sd], _qa)),
           axis: Z.clone().applyQuaternion(_qb.copy(inv).multiply(wq(this.gloveGrp[sd]!, _qa))) };
       };
