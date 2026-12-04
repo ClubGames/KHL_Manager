@@ -24,11 +24,27 @@ export function createAdaptiveGovernor(maxRatio: number, floor: number, tuning: 
   let ratio = maxRatio, slow = 0, fast = 0, base = 16.7, lowered = 0;
   let ceiling = maxRatio, trialUntil = 0, trialFrames = 0, trialDt = 0;
   let reprobeAfter = 30000;
+  /** The scene's load phase: 0 = steady play, >0 = a heavy phase (a scene transition,
+   * the figures attaching, the entrance/post-match show, a replay). Frame times during
+   * a heavy phase are caused by the load itself, so they are not a signal: the governor
+   * steps down at once and holds, and never probes up until the phase is over. */
+  let heavy = false;
   const step = (up: boolean) => Math.max(floor, Math.min(maxRatio, ratio + (up ? .15 : -.15)));
   return {
     ratio: () => ratio,
+    /** The scene reports its current load phase (0 = steady, >0 = heavy). */
+    setLoad(level: number) { heavy = level > 0; },
     /** Feed one presented frame's dt; returns the new ratio to apply, or null. */
     observe(dt: number, now: number): number | null {
+      if (heavy) {
+        // A heavy phase: step down at once (once per short cooldown) and hold. No up-probe
+        // while the phase lasts — the load, not the frame times, is driving the picture.
+        if (ratio > floor && now - lowered > 300) {
+          ratio = step(false); ceiling = ratio; lowered = now; slow = 0; fast = 0;
+          return ratio;
+        }
+        return null;
+      }
       if (!(dt > 0 && dt < 250)) return null;
       // the refresh interval: the quickest frames seen (slowly forgiving, a monitor can change)
       base = Math.min(base * 1.0005, Math.max(4, dt));

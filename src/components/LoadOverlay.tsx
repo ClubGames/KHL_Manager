@@ -121,6 +121,7 @@ export function LoadOverlay() {
         <Metric label="Текстуры" value={s?.textures ?? 0} />
         <Metric label="PixelRatio" value={s?.pixelRatio?.toFixed(2) ?? '—'} />
         <Metric label="Говернор" value={s?.governorRatio?.toFixed(2) ?? '—'} />
+        <Metric label="Фаза" value={s ? (s.load > 0 ? `тяж. ${s.load}` : 'уст.') : '—'} warn={!!s && s.load > 0} />
         <Metric label="Canvas" value={s ? `${s.canvasW}×${s.canvasH}` : '—'} />
         <Metric label="Линии/точки" value={s ? `${s.lines}/${s.points}` : '—'} />
       </div>

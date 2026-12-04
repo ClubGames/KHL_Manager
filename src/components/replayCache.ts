@@ -5,6 +5,7 @@ import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 import type { Player, Team } from '../types';
 import { getClubLogoSources } from '../game/clubColors';
 import { buildArena, type Arena } from './replayArena';
+import { buildArenaShow, type ArenaShow } from './arenaShow';
 import type { Kit, PlayerFigure } from './playerModel';
 
 /**
@@ -24,6 +25,10 @@ type FigureEntry = { figure: PlayerFigure; inUse: boolean };
 type Shared = {
   renderer: T.WebGLRenderer; envMap: T.Texture; users: number; idle: ReturnType<typeof setTimeout> | null;
   match: string; arenas: Map<string, ArenaEntry>; figures: Map<string, FigureEntry>; crests: Map<string, T.MeshStandardMaterial>; crestTextures: T.Texture[];
+  /** the arena show of the match (lasers, ice projection, crowd flashes): built once, shared by scenes */
+  shows: Map<string, { show: ArenaShow; inUse: boolean }>;
+  /** the officials' rigged figures (striped shirts, no stick): built once per role, shared by scenes */
+  officials: Map<string, { figure: PlayerFigure; inUse: boolean }>;
   /** redraw requests of the mounted scenes (a logo texture finished loading) */
   redraw: Set<() => void>;
   /** puck, its shadow, the trail and the ice mirror: same for every replay (their shaders stay compiled) */
@@ -37,6 +42,8 @@ const notify = () => shared?.redraw.forEach(f => f());
 
 function disposeMatch(s: Shared) {
   s.arenas.forEach(a => a.arena.dispose()); s.arenas.clear();
+  s.shows.forEach(e => e.show.dispose()); s.shows.clear();
+  s.officials.forEach(e => { e.figure.root.removeFromParent(); e.figure.dispose(); }); s.officials.clear();
   s.figures.forEach(f => { f.figure.root.removeFromParent(); f.figure.dispose(); }); s.figures.clear();
   s.crests.forEach(m => m.dispose()); s.crests.clear();
   s.crestTextures.forEach(t => t.dispose()); s.crestTextures = [];
@@ -71,7 +78,7 @@ export function acquireRenderer(): T.WebGLRenderer {
     // Image-based lighting: soft arena reflections on helmets, visors, the goal frame and the boards.
     const pmrem = new T.PMREMGenerator(renderer), room = new RoomEnvironment();
     const envMap = pmrem.fromScene(room, .04).texture; pmrem.dispose(); room.dispose?.();
-    shared = { renderer, envMap, users: 0, idle: null, match: '', arenas: new Map(), figures: new Map(), crests: new Map(), crestTextures: [], redraw: new Set(), props: null, reflector: null };
+    shared = { renderer, envMap, users: 0, idle: null, match: '', arenas: new Map(), figures: new Map(), crests: new Map(), crestTextures: [], shows: new Map(), officials: new Map(), redraw: new Set(), props: null, reflector: null };
   }
   shared.users++;
   if (shared.idle) { clearTimeout(shared.idle); shared.idle = null; }
@@ -148,6 +155,51 @@ export function takeArena(home: Team, away: Team, detail: 'normal' | 'hi', aniso
   const own: ArenaEntry = { arena, inUse: true };
   s.arenas.set(detail, own);
   return { arena, release: () => { own.inUse = false; arena.group.removeFromParent(); } };
+}
+
+/**
+ * The arena show of the match (lasers, the ice projection, the crowd flashes): built once
+ * and shared by the scenes of the match, so a scene transition does not rebuild it. `release`
+ * puts it back (it stays built for the next scene).
+ */
+export function takeShow(home: Team, away: Team, detail: 'normal' | 'hi'): { show: ArenaShow; release: () => void } {
+  const s = useMatch(home, away);
+  const entry = s.shows.get(detail);
+  if (entry && !entry.inUse) { entry.inUse = true; return { show: entry.show, release: () => { entry.inUse = false; entry.show.group.removeFromParent(); } }; }
+  const show = buildArenaShow([home.primaryColor, away.primaryColor], detail);
+  show.group.removeFromParent();
+  if (entry) return { show, release: () => show.dispose() }; // a second scene at the same time: its own copy
+  const own = { show, inUse: true };
+  s.shows.set(detail, own);
+  return { show, release: () => { own.inUse = false; show.group.removeFromParent(); } };
+}
+
+/**
+ * The officials' rigged figures (striped shirts, no stick). Built once per role and shared by
+ * the scenes of the match; `release` hands them back to the cache.
+ */
+export function takeOfficials(mod: Model, template: Awaited<ReturnType<Model['loadPlayerTemplate']>>, home: Team, away: Team, roles: readonly ('ref' | 'line')[]): { figures: (PlayerFigure | null)[]; release: () => void } {
+  const s = useMatch(home, away);
+  const figures: (PlayerFigure | null)[] = [], taken: { figure: PlayerFigure; inUse: boolean }[] = [], owned: PlayerFigure[] = [];
+  for (const role of roles) {
+    const key = `off:${role}`;
+    let entry = s.officials.get(key);
+    if (entry && !entry.inUse) { entry.inUse = true; taken.push(entry); figures.push(entry.figure); continue; }
+    const figure = new mod.PlayerFigure(template, officialKit(role));
+    figure.root.rotation.y = Math.PI / 2; // model faces +z, replay bodies face +x
+    figures.push(figure);
+    if (entry) owned.push(figure); // used by another scene right now: a private copy
+    else { entry = { figure, inUse: true }; s.officials.set(key, entry); taken.push(entry); }
+  }
+  const owner = s;
+  return {
+    figures,
+    release: () => {
+      taken.forEach(e => { e.inUse = false; e.figure.root.removeFromParent(); });
+      owned.forEach(f => { f.root.removeFromParent(); f.dispose(); });
+      if (shared !== owner) taken.forEach(e => e.figure.dispose());
+    },
+  };
 }
 
 /** Club crest material for jerseys and helmets (the logo texture loads once per match). */
@@ -293,4 +345,52 @@ export function prewarmReplays(opts: { home: Team; away: Team; players: Record<s
     }, finish);
   });
   return () => { cancelled = true; };
+}
+
+/**
+ * Prepares the live 3D match scene in the background: the arena, the arena show, the officials'
+ * figures and every dressed player's figure are built in small idle-time steps and their shaders
+ * compiled ahead, so the match screen opens without the transition stall (the scene build is the
+ * costliest part of entering the 3D match). Returns a cancel function.
+ *
+ * The pieces are the same caches the live scene uses (arena, show, officials, figures), so when
+ * the scene mounts it takes them straight from the cache instead of building them on the spot.
+ */
+export function prewarmLiveMatch(opts: { home: Team; away: Team; players: Record<string, Player>; figures: FigureRequest[]; detail: 'normal' | 'hi' }): { cancel: () => void; done: Promise<void> } {
+  let cancelled = false, renderer: T.WebGLRenderer | null = null;
+  let resolveDone!: () => void;
+  const done = new Promise<void>(r => { resolveDone = r; });
+  const finish = () => { if (renderer) { const r = renderer; renderer = null; releaseRenderer(r); } resolveDone(); };
+  idle(() => {
+    if (cancelled) return;
+    try { renderer = acquireRenderer(); } catch { resolveDone(); return; }
+    const r = renderer;
+    const { arena, release: releaseArena } = takeArena(opts.home, opts.away, opts.detail, Math.min(opts.detail === 'hi' ? 16 : 8, r.capabilities.getMaxAnisotropy()));
+    const { show, release: releaseShow } = takeShow(opts.home, opts.away, opts.detail);
+    const scene = new T.Scene(), camera = new T.PerspectiveCamera(40, 16 / 9, .05, 200);
+    addStageLights(scene, 1024, 1);
+    scene.add(arena.group); scene.add(show.group);
+    const releaseAll = () => { releaseArena(); releaseShow(); };
+    loadModel().then(({ mod, template }) => {
+      const queue = opts.figures.filter(f => opts.players[f.id]).slice();
+      const releases: (() => void)[] = [];
+      const step = () => {
+        if (cancelled || !shared || shared.renderer !== r) { releases.forEach(f => f()); releaseAll(); finish(); return; }
+        // A few figures per idle slice (~5–10 ms each on a desktop).
+        for (const req of queue.splice(0, 3)) {
+          const t = takeFigures(mod, template, opts.home, opts.away, opts.players, [req]);
+          t.figures.forEach(f => scene.add(f.root));
+          releases.push(t.release);
+        }
+        if (queue.length) { idle(step); return; }
+        // the officials' figures, built with the players
+        const off = takeOfficials(mod, template, opts.home, opts.away, ['ref', 'ref', 'line', 'line']);
+        off.figures.forEach(f => { if (f) scene.add(f.root); });
+        releases.push(off.release);
+        compileScene(r, scene, camera, null, false).finally(() => { releases.forEach(f => f()); releaseAll(); finish(); });
+      };
+      idle(step);
+    }, () => { releaseAll(); finish(); });
+  });
+  return { cancel: () => { cancelled = true; }, done };
 }

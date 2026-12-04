@@ -34,6 +34,9 @@ export type LoadSample = {
   pixelRatio: number;
   /** Adaptive-governor state: current ratio floor. */
   governorRatio: number;
+  /** Load phase reported by the scene: 0 = steady play, >0 = a heavy phase (a transition,
+   * figures attaching, the entrance/post-match show, a replay). */
+  load: number;
   /** Canvas backing-store width in pixels. */
   canvasW: number;
   /** Canvas backing-store height in pixels. */
@@ -45,14 +48,14 @@ export type LoadSample = {
 export function buildLoadSample(renderer: {
   info: { render: { calls: number; triangles: number; lines: number; points: number }; memory: { geometries: number; textures: number } };
   getPixelRatio(): number; domElement: { width: number; height: number };
-}, now: number, frames3d: number, source: number, is3d: boolean, dt: number, governorRatio = 0): LoadSample {
+}, now: number, frames3d: number, source: number, is3d: boolean, dt: number, governorRatio = 0, load = 0): LoadSample {
   const r = renderer.info.render, m = renderer.info.memory;
   return {
     t: now, dt, fps: dt > 0 ? 1000 / dt : 0,
     frames3d, source, is3d,
     drawCalls: r.calls, triangles: r.triangles, lines: r.lines, points: r.points,
     geometries: m.geometries, textures: m.textures,
-    pixelRatio: renderer.getPixelRatio(), governorRatio,
+    pixelRatio: renderer.getPixelRatio(), governorRatio, load,
     canvasW: renderer.domElement.width, canvasH: renderer.domElement.height,
   };
 }
@@ -84,7 +87,7 @@ export function getLatestLoadSample(): LoadSample | null {
 
 // ── Recording ──────────────────────────────────────────────────────────────
 
-type RecordedSample = { t: number; dt: number; fps: number; frames3d: number; is3d: boolean; drawCalls: number; triangles: number; geometries: number; textures: number; pixelRatio: number; canvasW: number; canvasH: number };
+type RecordedSample = { t: number; dt: number; fps: number; frames3d: number; is3d: boolean; drawCalls: number; triangles: number; geometries: number; textures: number; pixelRatio: number; canvasW: number; canvasH: number; load: number };
 
 let recording = false;
 let recorded: RecordedSample[] = [];
@@ -101,6 +104,7 @@ export function startRecording(): boolean {
       t: s.t, dt: s.dt, fps: s.fps, frames3d: s.frames3d, is3d: s.is3d,
       drawCalls: s.drawCalls, triangles: s.triangles, geometries: s.geometries,
       textures: s.textures, pixelRatio: s.pixelRatio, canvasW: s.canvasW, canvasH: s.canvasH,
+      load: s.load,
     });
   };
   subscribeLoadMetrics(recordListener);
@@ -134,6 +138,7 @@ export function exportRecording(): { data: string; filename: string } {
     dtMax: recorded.length ? Math.max(...recorded.map(s => s.dt)) : 0,
     maxDrawCalls: recorded.length ? Math.max(...recorded.map(s => s.drawCalls)) : 0,
     maxTriangles: recorded.length ? Math.max(...recorded.map(s => s.triangles)) : 0,
+    maxLoad: recorded.length ? Math.max(...recorded.map(s => s.load)) : 0,
   };
   return {
     data: JSON.stringify({ meta, samples: recorded }, null, 2),
