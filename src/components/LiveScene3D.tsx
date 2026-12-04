@@ -11,9 +11,8 @@ import * as T from 'three';
 import type { Player, Team } from '../types';
 import { clamp } from '../game/rinkPlayback';
 import type { PlayerFigure } from './playerModel';
-import { acquireRenderer, addStageLights, compileScene, kitFor, loadModel, officialKit, onCacheRedraw, releaseRenderer, sharedProps, takeArena, takeFigures, type FigureRequest } from './replayCache';
+import { acquireRenderer, addStageLights, compileScene, kitFor, loadModel, onCacheRedraw, releaseRenderer, sharedProps, takeArena, takeFigures, takeOfficials, takeShow, prewarmLiveMatch, type FigureRequest } from './replayCache';
 import { crewFor, penaltyGesture, type Official } from './officialCrew';
-import { buildArenaShow } from './arenaShow';
 import { INTRO_STRIDE, WALK_CYCLE, introCamera, introChapter, introCoaches, introOfficials, introPoses, introShotAt, introShow, planIntro, type IntroPlan, type IntroSkater } from './matchIntro';
 import { goalLines, seasonLine } from './statLines';
 import { outroCamera, outroChapter, outroCup, outroOfficials, outroPoses, outroShotAt, outroShow, planOutro, type OutroPlan, type OutroSkater, type OutroSpec } from './matchOutro';
@@ -69,6 +68,8 @@ type Actor = {
   jolt?: { x: number; z: number; k: number };
   /** a fall being followed (fallMotion.ts) */
   fallTrack?: FallTrack;
+  /** distance LOD: the figure is hidden and the capsule stand-in shown (far from the camera) */
+  lod?: boolean;
   /** a fight (fightMotion.ts): the other man, who wins, both men's choreography; where his face is (last picture) */
   fight?: { foe: string; win: boolean; me: FightPlan; them: FightPlan };
   face?: T.Vector3;
@@ -81,6 +82,10 @@ type Trip = { fx: number; fz: number; t0: number; hop: boolean; dur: number; /**
 /** How long the vault over the boards takes (ms). */
 const VAULT_MS = 1000;
 const HW3 = RINK.width / 2;
+/** Distance LOD: a rigged figure beyond this many metres from the camera falls back to the
+ * capsule stand-in (one or two meshes instead of a skinned rig's dozen) — the costliest part
+ * of the heavy scene is the figures, and the distant ones read as capsules at that range. */
+const FIGURE_LOD_DIST = 28;
 /** Over the boards at x in front of a bench: within its front, near where he comes from. */
 const vaultX = (side: 0 | 1, x: number, near: number, span: number) => clamp(clamp(x, near - span, near + span), BENCH.x[side] - 3, BENCH.x[side] + 3);
 /** A man's pick of the door or the boards at a whistle (most use the door) — a hash, the same on every replay of it. */
@@ -171,9 +176,14 @@ export function LiveScene3D(props: Props) {
       geometries.forEach(g => g.dispose()); materials.forEach(m => m.dispose());
       if (renderer) { renderer.domElement.remove(); releaseRenderer(renderer); }
     };
-    try {
-      const preset = replayPreset(quality);
-      renderer = acquireRenderer();
+    const preset = replayPreset(quality);
+    // Prepare the scene's pieces (arena, show, officials, figures) in the background; build the
+    // scene on top of the cache once they are ready (fall back to a direct build if it drags on).
+    const prewarm = prewarmLiveMatch({ home, away, players, figures: rosterRef.current, detail: preset.detail });
+    const build = () => {
+      if (stopped) return;
+      try {
+        renderer = acquireRenderer();
       const maxRatio = preset.dpr(window.devicePixelRatio || 1);
       const desktop = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: fine)').matches && !window.matchMedia('(pointer: coarse)').matches;
       const floor = desktop ? Math.max(preset.minDpr, Math.min(maxRatio, 1)) : preset.minDpr;
@@ -190,8 +200,9 @@ export function LiveScene3D(props: Props) {
       const { sun, lamp, hemi, fill } = addStageLights(scene, preset.shadow, preset.radius);
       const lit = { hemi: hemi.intensity, sun: sun.intensity, fill: fill.intensity, env: scene.environmentIntensity };
       // the arena show: lasers, the ice projection, follow spots, the crowd's flashes
-      const show = buildArenaShow([home.primaryColor, away.primaryColor], preset.detail);
-      scene.add(show.group); unbind.push(() => show.dispose());
+      // (taken from the match cache: prewarmed in the background, so the transition does not rebuild it)
+      const { show, release: releaseShow } = takeShow(home, away, preset.detail);
+      scene.add(show.group); unbind.push(releaseShow);
       const taken = takeArena(home, away, preset.detail, Math.min(preset.detail === 'hi' ? 16 : 8, renderer.capabilities.getMaxAnisotropy()));
       const arena = taken.arena;
       arena.iceReflection.texture.value = null; arena.iceReflection.strength.value = 0;
@@ -242,8 +253,6 @@ export function LiveScene3D(props: Props) {
         group.add(standIn); scene.add(group);
         return { role, group, standIn, figure: null as PlayerFigure | null, ph: 0, lx: NaN, lz: NaN };
       });
-      const ownFigures: PlayerFigure[] = [];
-      unbind.push(() => ownFigures.forEach(f => f.dispose()));
       // The played match: a ring on the ice under the skater the manager controls (and an arrow above him).
       const ringGeo = new T.RingGeometry(.52, .66, 40), arrowGeo = new T.ConeGeometry(.16, .3, 4);
       const ringMat = new T.MeshBasicMaterial({ color: '#ffd23f', transparent: true, opacity: .9, depthWrite: false, side: T.DoubleSide });
@@ -335,8 +344,10 @@ export function LiveScene3D(props: Props) {
         let t: ReturnType<typeof takeFigures>;
         try { t = takeFigures(m.mod, m.template, home, away, players, list.map(a => ({ id: a.id, side: a.side, goalie: a.goalie }))); } catch { figuresIn(); return; }
         releases.push(t.release);
-        // the officials: their own figures (striped shirts, no stick), built with the players
-        const offFigures = officials.map(o => { try { const f = new m.mod.PlayerFigure(m.template, officialKit(o.role)); f.root.rotation.y = Math.PI / 2; ownFigures.push(f); return f; } catch { return null; } });
+        // the officials: their own figures (striped shirts, no stick), taken from the match cache
+        const off = takeOfficials(m.mod, m.template, home, away, ['ref', 'ref', 'line', 'line']);
+        releases.push(off.release);
+        const offFigures = off.figures;
         const go = () => {
           if (stopped) return;
           t.figures.forEach((f, i) => { const a = list[i]; a.figure = f; a.group.add(f.root); a.standIn.visible = false; });
@@ -1377,6 +1388,16 @@ export function LiveScene3D(props: Props) {
         // the skinned figures are never culled by three: the seated ones out of the picture are skipped here
         frustum.setFromProjectionMatrix(projView.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
         if (!(introWanted && !introStarted)) actors.forEach(a => { if (a.seat) { seatBall.center.set(a.group.position.x, .8, a.group.position.z); a.group.visible = frustum.intersectsSphere(seatBall); } });
+        // Distance LOD for the on-ice figures (steady play only: the entrance/post-match show
+        // and the broadcast replays keep the rigged figures, whatever the cost).
+        if (!intro && !outro && !tv) {
+          const cp = camera.position;
+          actors.forEach(a => {
+            if (!a.figure || a.seat) return;
+            const far = cp.distanceTo(a.group.position) > FIGURE_LOD_DIST;
+            if (far !== a.lod) { a.lod = far; a.figure.root.visible = !far; a.standIn.visible = far; }
+          });
+        }
         sun.position.set(pose.look.x + 8, 25, pose.look.z + 12); sun.target.position.set(pose.look.x, 0, pose.look.z); sun.target.updateMatrixWorld();
         camera.updateMatrixWorld();
         // the aim marker always faces the camera (seen from the side the net's plane would hide it)
@@ -1422,12 +1443,17 @@ export function LiveScene3D(props: Props) {
         if (stopped) return;
         const dt = now - prevNow; prevNow = now;
         try { update(now); } catch (e) { console.error(e); failRef.current(); return; }
+        // Load phase: the entrance/post-match show, a broadcast replay, or the figures still
+        // attaching are heavy phases — the governor steps down at once instead of waiting for
+        // slow frames (which the load itself causes).
+        const load = (intro || outro || tv || !figuresDone) ? 1 : 0;
         if (preset.adaptive) {
+          governor.setLoad(load);
           const changed = governor.observe(dt, now);
           if (changed !== null && renderer) { renderer.setPixelRatio(changed); resize(); }
         }
         const fs = readFrameStats();
-        if (renderer) recordLoadSample(buildLoadSample(renderer, now, fs.frames, fs.source, fs.is3d, dt, preset.adaptive ? governor.ratio() : renderer.getPixelRatio()));
+        if (renderer) recordLoadSample(buildLoadSample(renderer, now, fs.frames, fs.source, fs.is3d, dt, preset.adaptive ? governor.ratio() : renderer.getPixelRatio(), load));
         raf = requestAnimationFrame(tick);
       };
       // The arena's shaders compile in the background; the first frame waits for them (at most 3 s).
@@ -1452,7 +1478,10 @@ export function LiveScene3D(props: Props) {
       dispose(); failRef.current();
       return;
     }
-    return dispose;
+    };
+    // Wait for the background preparation (fall back to a direct build if it drags on).
+    Promise.race([prewarm.done, new Promise<void>(r => setTimeout(r, 2500))]).then(build);
+    return () => { prewarm.cancel(); dispose(); };
   }, [matchKey, quality]);
 
   return <div className="absolute inset-0" data-live-3d={ready ? 'ready' : 'loading'}>
