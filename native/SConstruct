@@ -1,0 +1,28 @@
+#!/usr/bin/env python
+import os
+import glob
+
+ARGUMENTS.setdefault("build_profile", os.path.abspath("build_profile.json"))
+godot_cpp_path = ARGUMENTS.pop("godot_cpp", "godot-cpp")
+env = SConscript(os.path.join(godot_cpp_path, "SConstruct"))
+
+env.Append(CPPPATH=["src/"])
+if env["platform"] in ("linux", "android") or env.get("use_mingw", False):
+    env.Append(CXXFLAGS=["-O3", "-std=c++17"])
+elif env["platform"] == "windows":
+    env.Append(CXXFLAGS=["/O2", "/std:c++17"])
+    env["SHLIBPREFIX"] = "lib"
+
+sources = glob.glob("src/*.cpp")
+
+env["SHLIBPREFIX"] = ""
+lib_dir = "../addons/hockey_core/bin"
+lib_name = "libhockey_core.{}.{}".format(env["platform"], env["target"])
+if env.get("arch"):
+    lib_name += "." + env["arch"]
+
+library = env.SharedLibrary(
+    target=os.path.join(lib_dir, lib_name + env["SHLIBSUFFIX"]),
+    source=sources,
+)
+Default(library)
