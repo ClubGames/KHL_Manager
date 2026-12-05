@@ -28,6 +28,7 @@ jobs:
         id: status
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           if [ "${{ github.event_name }}" != "push" ] || [ "${{ github.ref }}" != "refs/heads/main" ]; then
             echo "should_build=true" >> "$GITHUB_OUTPUT"
@@ -315,24 +316,32 @@ jobs:
       - name: Публикация релиза app
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           TAG="app"
           TITLE="Хоккейный Симулятор Менеджера 2.0.${GITHUB_RUN_NUMBER} — Godot 4 (Windows и Android)"
-          NOTES=$(cat <<'EOF'
-          Нативная сборка **«Хоккейного Симулятора Менеджера»** на движке **Godot 4 + C++17 GDExtension (`HockeyCore`)**:
+          mkdir -p flat-assets
+          find release-files -type f \( -name "*.exe" -o -name "*.apk" \) -exec cp -f {} flat-assets/ \;
+          ls -lh flat-assets/
 
-          - **Hockey-Simulator-Manager-Setup.exe** — установщик для Windows 10/11 (x64, русский интерфейс, ярлыки и папка `mods/`)
-          - **Hockey-Simulator-Manager-Portable.exe** — портативная версия для Windows (запуск одним файлом без установки)
-          - **Hockey-Simulator-Manager.apk** — нативное приложение для Android (`arm64-v8a` / `x86_64`, сенсорное управление и игра по Wi-Fi/LAN)
+          cat > notes.md <<EOF
+          Нативная сборка **«Хоккейного Симулятора Менеджера» 2.0.${GITHUB_RUN_NUMBER}** на движке **Godot 4 + C++17 GDExtension (\`HockeyCore\`)** (коммит \`${GITHUB_SHA::7}\`):
 
-          <!-- khl-build: __SHA__ -->
+          | Файл | Платформа и описание |
+          |---|---|
+          | **Hockey-Simulator-Manager-Setup.exe** | **Windows 10/11 (x64):** установщик с русским интерфейсом, ярлыками и папкой \`mods/\` |
+          | **Hockey-Simulator-Manager-Portable.exe** | **Windows 10/11 (x64):** портативная версия (запуск одним файлом без установки) |
+          | **Hockey-Simulator-Manager.apk** | **Android (\`arm64-v8a\` / \`x86_64\`):** нативное приложение с сенсорным управлением и LAN |
+
+          Файлы \`KHL-GM-*\` — те же самые сборки под прежними именами для бесшовного обновления старых установок.
+
+          <!-- khl-build: ${GITHUB_SHA} -->
           EOF
-          )
-          NOTES="${NOTES/__SHA__/${GITHUB_SHA}}"
 
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" release-files/* --clobber
-            gh release edit "$TAG" --title "$TITLE" --notes "$NOTES" --latest
+            gh release upload "$TAG" flat-assets/* --clobber
+            gh release edit "$TAG" --title "$TITLE" --notes-file notes.md --latest
           else
-            gh release create "$TAG" release-files/* --title "$TITLE" --notes "$NOTES" --latest
+            gh release create "$TAG" flat-assets/* --target "$GITHUB_SHA" --title "$TITLE" --notes-file notes.md --latest
           fi
+          gh release view "$TAG" --json assets --jq '.assets[] | "\(.name) \(.size)"'
