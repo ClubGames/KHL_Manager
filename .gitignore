@@ -1,6 +1,26 @@
-node_modules/
-dist/
-.cache/
+# Godot 4+
+.godot/
+*.translation
+
+# Exported builds
+exports/
+*.exe
+*.pck
+*.apk
+*.aab
+*.idsig
+
+# Native C++ GDExtension build artifacts
+native/.sconsign.dblite
+native/**/*.o
+native/**/*.os
+native/**/*.obj
+native/godot-cpp/
+addons/hockey_core/bin/
+native/bench_and_test
+
+# OS / Editor
 .DS_Store
-*.local
-roster.example.json
+Thumbs.db
+*.swp
+*~

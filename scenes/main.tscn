@@ -1,0 +1,6 @@
+[gd_scene load_steps=2 format=3 uid="uid://khl4mainroot01"]
+
+[ext_resource type="Script" path="res://scripts/ui/app_root.gd" id="1_root"]
+
+[node name="AppRoot" type="Node"]
+script = ExtResource("1_root")
