@@ -22,7 +22,7 @@ jobs:
       should_build: ${{ steps.status.outputs.should_build }}
     steps:
       - name: Получение исходного кода
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Проверка актуальности релиза app
         id: status
@@ -83,6 +83,7 @@ jobs:
           "/tmp/godot_bin/Godot_v${GODOT_RELEASE}_linux.x86_64" --headless --import
           "/tmp/godot_bin/Godot_v${GODOT_RELEASE}_linux.x86_64" --headless -- --smoke-test=/tmp/smoke.json
           cat /tmp/smoke.json
+          echo "::notice title=Godot 4 Smoke Test::$(cat /tmp/smoke.json | tr -d '\n')"
           python3 -c 'import json; d=json.load(open("/tmp/smoke.json")); assert d["ok"] and d["nativeCore"] and d["teamsLoaded"]==24 and d["careerSimOk"], d'
 
   windows:
@@ -92,7 +93,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Получение исходного кода
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Установка Python & SCons
         uses: actions/setup-python@v5
@@ -106,6 +107,10 @@ jobs:
           git clone --depth 1 -b "$env:GODOT_VERSION" https://github.com/godotengine/godot-cpp.git "$env:RUNNER_TEMP\godot-cpp"
           New-Item -ItemType Directory -Force -Path "addons\hockey_core\bin" | Out-Null
           scons -C native -j4 platform=windows target=template_release arch=x86_64 godot_cpp="$env:RUNNER_TEMP\godot-cpp"
+          if (!(Test-Path "addons\hockey_core\bin\libhockey_core.windows.template_release.x86_64.dll")) {
+            Write-Host "::error title=Windows GDExtension::DLL was not produced"
+            exit 1
+          }
           Copy-Item "addons\hockey_core\bin\libhockey_core.windows.template_release.x86_64.dll" `
                     "addons\hockey_core\bin\libhockey_core.windows.template_debug.x86_64.dll" -Force
 
@@ -127,18 +132,52 @@ jobs:
       - name: Экспорт Godot Windows Desktop и сборка NSIS установщика + Portable
         shell: pwsh
         run: |
+          $ErrorActionPreference = "Continue"
           New-Item -ItemType Directory -Force -Path "exports\windows" | Out-Null
           $godotConsole = "$env:RUNNER_TEMP\godot_win\Godot_v${env:GODOT_RELEASE}_win64_console.exe"
-          & $godotConsole --headless --import
-          & $godotConsole --headless --export-release "Windows Desktop" "exports/windows/HockeySimulatorManager.exe"
+          if (!(Test-Path $godotConsole)) {
+            $godotConsole = (Get-ChildItem "$env:RUNNER_TEMP\godot_win" -Filter "*console.exe" -Recurse | Select-Object -First 1).FullName
+          }
+
+          $impOut = & $godotConsole --headless --import 2>&1 | Out-String
+          $expOut = & $godotConsole --headless --export-release "Windows Desktop" "exports/windows/HockeySimulatorManager.exe" 2>&1 | Out-String
+          if (!(Test-Path "exports\windows\HockeySimulatorManager.exe")) {
+            $tail = ($expOut -split "`r?`n" | Select-Object -Last 15) -join " | "
+            Write-Host "::error title=Godot Windows Export Failed::$tail"
+            exit 1
+          }
+
+          $makensis = "C:\Program Files (x86)\NSIS\makensis.exe"
+          if (!(Test-Path $makensis)) {
+            $cmd = Get-Command makensis -ErrorAction SilentlyContinue
+            if ($cmd) {
+              $makensis = $cmd.Source
+            } else {
+              choco install nsis -y --no-progress | Out-Host
+              $makensis = "C:\Program Files (x86)\NSIS\makensis.exe"
+            }
+          }
 
           Push-Location "build_support\windows"
-          & "C:\Program Files (x86)\NSIS\makensis.exe" installer.nsi
-          & "C:\Program Files (x86)\NSIS\makensis.exe" portable.nsi
+          $nsi1 = & $makensis /INPUTCHARSET UTF8 installer.nsi 2>&1 | Out-String
+          if ($LASTEXITCODE -ne 0) {
+            $tail1 = ($nsi1 -split "`r?`n" | Select-Object -Last 12) -join " | "
+            Write-Host "::error title=NSIS Installer Failed::$tail1"
+            exit 1
+          }
+          $nsi2 = & $makensis /INPUTCHARSET UTF8 portable.nsi 2>&1 | Out-String
+          if ($LASTEXITCODE -ne 0) {
+            $tail2 = ($nsi2 -split "`r?`n" | Select-Object -Last 12) -join " | "
+            Write-Host "::error title=NSIS Portable Failed::$tail2"
+            exit 1
+          }
           Pop-Location
 
           Copy-Item "exports\windows\Hockey-Simulator-Manager-Setup.exe" "exports\windows\KHL-GM-Setup.exe" -Force
           Copy-Item "exports\windows\Hockey-Simulator-Manager-Portable.exe" "exports\windows\KHL-GM-Portable.exe" -Force
+          $sz1 = (Get-Item "exports\windows\Hockey-Simulator-Manager-Setup.exe").Length
+          $sz2 = (Get-Item "exports\windows\Hockey-Simulator-Manager-Portable.exe").Length
+          Write-Host "::notice title=Windows Builds Ready::Setup=$sz1 bytes, Portable=$sz2 bytes"
 
       - name: Выгрузка артефактов Windows
         uses: actions/upload-artifact@v4
@@ -158,10 +197,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Получение исходного кода
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Установка Java 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
@@ -169,15 +208,24 @@ jobs:
       - name: Компиляция C++ GDExtension под Android NDK (arm64-v8a & x86_64)
         run: |
           pip install --quiet scons
-          export ANDROID_NDK_ROOT="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_ROOT}"
+          NDK_VER="$(ls -1 "${ANDROID_HOME}/ndk" | sort -V | tail -n 1)"
+          echo "Detected Android NDK version: ${NDK_VER}"
           git clone --depth 1 -b "${GODOT_VERSION}" https://github.com/godotengine/godot-cpp.git /tmp/godot-cpp
           mkdir -p addons/hockey_core/bin
 
-          scons -C native -j"$(nproc)" platform=android target=template_release arch=arm64 godot_cpp=/tmp/godot-cpp
+          if ! scons -C native -j"$(nproc)" platform=android target=template_release arch=arm64 ndk_version="${NDK_VER}" godot_cpp=/tmp/godot-cpp > /tmp/ndk_arm64.log 2>&1; then
+            echo "::error title=Android NDK arm64 failed::$(tail -n 15 /tmp/ndk_arm64.log | tr '\n' ' ')"
+            cat /tmp/ndk_arm64.log
+            exit 1
+          fi
           cp addons/hockey_core/bin/libhockey_core.android.template_release.arm64.so \
              addons/hockey_core/bin/libhockey_core.android.template_debug.arm64.so
 
-          scons -C native -j"$(nproc)" platform=android target=template_release arch=x86_64 godot_cpp=/tmp/godot-cpp
+          if ! scons -C native -j"$(nproc)" platform=android target=template_release arch=x86_64 ndk_version="${NDK_VER}" godot_cpp=/tmp/godot-cpp > /tmp/ndk_x64.log 2>&1; then
+            echo "::error title=Android NDK x86_64 failed::$(tail -n 15 /tmp/ndk_x64.log | tr '\n' ' ')"
+            cat /tmp/ndk_x64.log
+            exit 1
+          fi
           cp addons/hockey_core/bin/libhockey_core.android.template_release.x86_64.so \
              addons/hockey_core/bin/libhockey_core.android.template_debug.x86_64.so
 
@@ -188,6 +236,7 @@ jobs:
           GODOT_ANDROID_KEYSTORE_RELEASE_USER: ${{ secrets.ANDROID_KEY_ALIAS || 'khl' }}
           GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD || 'khl-gm-android' }}
         run: |
+          yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
           if [ -n "${KEYSTORE_BASE64}" ]; then
             printf '%s' "${KEYSTORE_BASE64}" | base64 --decode > build_support/android/khl-release.p12
           fi
@@ -229,13 +278,18 @@ jobs:
           sed -i "s/^version\/name=.*/version\/name=\"${VNAME}\"/" export_presets.cfg
 
           "/tmp/godot_bin/Godot_v${GODOT_RELEASE}_linux.x86_64" --headless --import
-          "/tmp/godot_bin/Godot_v${GODOT_RELEASE}_linux.x86_64" --headless \
-            --export-release "Android" "exports/android/Hockey-Simulator-Manager.apk"
+          if ! "/tmp/godot_bin/Godot_v${GODOT_RELEASE}_linux.x86_64" --headless \
+            --export-release "Android" "exports/android/Hockey-Simulator-Manager.apk" > /tmp/apk_export.log 2>&1; then
+            echo "::error title=Godot Android Export Failed::$(tail -n 20 /tmp/apk_export.log | tr '\n' ' ')"
+            cat /tmp/apk_export.log
+            exit 1
+          fi
 
           cp exports/android/Hockey-Simulator-Manager.apk exports/android/KHL-GM.apk
 
           APKSIGNER="$(find "${ANDROID_HOME}/build-tools" -name apksigner | sort -V | tail -n 1)"
           "$APKSIGNER" verify --verbose exports/android/Hockey-Simulator-Manager.apk
+          echo "::notice title=Android APK Ready::Size=$(stat -c %s exports/android/Hockey-Simulator-Manager.apk) bytes, versionName=${VNAME}"
 
       - name: Выгрузка артефакта Android
         uses: actions/upload-artifact@v4
@@ -263,7 +317,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="app"
-          TITLE="Хоккейный Симулятор Менеджера — Godot 4 (Windows и Android)"
+          TITLE="Хоккейный Симулятор Менеджера 2.0.${GITHUB_RUN_NUMBER} — Godot 4 (Windows и Android)"
           NOTES=$(cat <<'EOF'
           Нативная сборка **«Хоккейного Симулятора Менеджера»** на движке **Godot 4 + C++17 GDExtension (`HockeyCore`)**:
 

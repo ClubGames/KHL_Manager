@@ -7,10 +7,10 @@ RequestExecutionLevel user
 Icon "..\..\assets\icons\icon.ico"
 
 Section "PortableRun"
-  InitPluginsDir
   SetOutPath "$LOCALAPPDATA\HockeySimulatorManagerPortable"
   CreateDirectory "$LOCALAPPDATA\HockeySimulatorManagerPortable\mods"
   File "..\..\exports\windows\HockeySimulatorManager.exe"
+  File "..\..\exports\windows\*.pck"
   File /nonfatal "..\..\exports\windows\*.dll"
   Exec '"$LOCALAPPDATA\HockeySimulatorManagerPortable\HockeySimulatorManager.exe"'
 SectionEnd
