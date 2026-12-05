@@ -18,6 +18,7 @@ import { ArmMotion } from './armMotion';
 import { solveGripContact, type GripContactFrame, type GripArm } from './gripContact';
 import { buildSkaterGlove, gripPalmRoll, type SkaterGlove } from './gloveModel';
 import { GRIP_LIMITS as GRIP, STICK_GRIPS, sampleStickGrip, pressureProtection, type StickGripProfile } from './stickGrip';
+import { mergeGeometriesNormalized, mergeMeshes } from './meshMerge';
 
 /**
  * Rigged 3D hockey players for the goal replay. One skinned template is loaded once and cloned per
@@ -369,7 +370,8 @@ export class PlayerFigure {
   private gloveModel: Partial<Record<'L' | 'R', SkaterGlove>> = {};
   private gloveMotion = new ArmMotion();
   private handRelease = { L: 0, R: 0 };
-  private handSkin: { mesh: T.SkinnedMesh; indices: (Uint16Array | Uint32Array)[] }[] = [];
+  /** the merged rig index with its Body_2 section swapped per glove state (skaters only) */
+  private handSkin: { mesh: T.SkinnedMesh; start: number; count: number; variants: (Uint16Array | Uint32Array)[]; base: Uint16Array | Uint32Array }[] = [];
   /** Final geometry diagnostics: a missed intended grip is NOT an intentional release. */
   readonly gripContacts: Partial<Record<'L' | 'R', { distance: number; state: 'held' | 'sliding' | 'recovering' | 'missed' | 'free' }>> = {};
   private helmet: T.Object3D; private hair: T.Object3D | null = null;
@@ -404,11 +406,44 @@ export class PlayerFigure {
         else if (/Feet/.test(mesh.name)) mesh.material = boot;
       }
     });
+    // The skinned rig draws as FOUR meshes (one per GLB parent group) instead of nine: the meshes
+    // inside each parent group share the same parent transform and an identity local matrix, so
+    // their geometries merge exactly (one material group each) with no bake — the skinning output
+    // is identical (the shared bones drive it), at half the draw calls and shadow casters.
+    this.rig.updateMatrixWorld(true);
+    const rigMeshes: T.SkinnedMesh[] = [];
+    this.rig.traverse(o => { if ((o as T.SkinnedMesh).isSkinnedMesh) rigMeshes.push(o as T.SkinnedMesh); });
+    const byParent = new Map<T.Object3D, T.SkinnedMesh[]>();
+    for (const m of rigMeshes) {
+      const p = m.parent!;
+      if (!byParent.has(p)) byParent.set(p, []);
+      byParent.get(p)!.push(m);
+    }
+    for (const [parent, group] of byParent) {
+      const merged = mergeGeometriesNormalized(group.map(m => m.geometry.clone()));
+      this.owned.geometries.push(merged);
+      const sm = new T.SkinnedMesh(merged, group.map(m => m.material as T.Material));
+      sm.skeleton = group[0].skeleton!;
+      sm.bindMatrix.copy(group[0].bindMatrix); sm.bindMatrixInverse.copy(group[0].bindMatrixInverse);
+      sm.castShadow = true; sm.frustumCulled = false; sm.name = 'Rig';
+      parent.add(sm);
+      group.forEach(m => m.parent?.remove(m));
+      // the hand-skin hiding (skaters): the merged Body mesh's Body_2 section swaps between the
+      // four glove states (see coverHandSkin / setBare)
+      if (!kit.goalie && !kit.official) {
+        const body2 = group.find(m => /Body_2/.test(m.name));
+        if (body2) {
+          const body1 = group.find(m => /Body_1/.test(m.name));
+          const vbase = body1 ? body1.geometry.getAttribute('position').count : 0;
+          const skin = this.coverHandSkin(sm, body2, vbase);
+          if (skin) this.handSkin.push(skin);
+        }
+      }
+    }
     for (const sd of ['L', 'R'] as const) {
       const r = this.restRig.get('UpperArm' + sd);
       if (r) this.fold[sd].copy(Z).applyQuaternion(r.quat.clone().invert());
     }
-    if (!kit.goalie && !kit.official) this.coverHandSkin();
     // Gloved fists: the base model's open hands are shrunk inside the gloves.
     this.bones.HandL.scale.setScalar(.6); this.bones.HandR.scale.setScalar(.6);
     this.rig.updateMatrixWorld(true);
@@ -440,8 +475,11 @@ export class PlayerFigure {
         this.gloveModel[side] = model; this.gloveGrp[side] = model.root; hand.add(model.root);
       }
       const foot = holder('Foot' + side);
-      this.skateSteel[side] = part(foot, new T.BoxGeometry(.018, .04, .32), steel, 0, -LIFT * .55, .115);
-      part(foot, new T.BoxGeometry(.06, .025, .26), black, 0, -LIFT * .2, .115);
+      // the skate: the steel blade and the black holder draw as one merged mesh per foot
+      const steelM = new T.Mesh(geo(new T.BoxGeometry(.018, .04, .32)), steel); steelM.position.set(0, -LIFT * .55, .115);
+      const holderM = new T.Mesh(geo(new T.BoxGeometry(.06, .025, .26)), black); holderM.position.set(0, -LIFT * .2, .115);
+      this.skateSteel[side] = mergeMeshes([steelM, holderM]);
+      foot.add(this.skateSteel[side]);
       if (kit.goalie) {
         const pads = std(kit.pads ?? '#f2f4f6');
         const shin = holder('LowerLeg' + side);
@@ -521,39 +559,35 @@ export class PlayerFigure {
   /** The stick in his hands (or not: thrown away after the Cup, the Cup in his hands). */
   private props(on: boolean) { if (this.kit.official) return; this.shaft.visible = this.blade.visible = on; if (this.paddle) this.paddle.visible = on; }
 
-  /** Hide only the source skin triangles under skater gloves. Shrinking an
-   * open GLB hand alone still leaves skin fingers poking out of an articulated
-   * mitten. Per-figure index variants preserve the original hand for fights,
-   * without shader patches, shared-template edits, or extra draw calls. */
-  private coverHandSkin() {
-    this.rig.traverse(o => {
-      const mesh = o as T.SkinnedMesh;
-      if (!mesh.isSkinnedMesh || !/Body_2/.test(mesh.name)) return;
-      const source = mesh.geometry, ids = source.attributes.skinIndex, weights = source.attributes.skinWeight;
-      const sides = mesh.skeleton.bones.map(b => {
-        let p: T.Object3D | null = b;
-        while (p) { if (p.name === 'HandL') return 1; if (p.name === 'HandR') return 2; p = p.parent; }
-        return 0;
-      });
-      const mask = (vertex: number) => {
-        const sums = [0, 0, 0];
-        for (let j = 0; j < 4; j++) sums[sides[ids.getComponent(vertex, j)]] += weights.getComponent(vertex, j);
-        return (sums[1] > .25 ? 1 : 0) | (sums[2] > .25 ? 2 : 0);
-      };
-      const lists: number[][] = [[], [], [], []], count = source.index?.count ?? source.attributes.position.count;
-      for (let i = 0; i < count; i += 3) {
-        const triangle = [0, 1, 2].map(j => source.index ? source.index.getX(i + j) : i + j);
-        const side = triangle.reduce((m, v) => m | mask(v), 0);
-        for (let hidden = 0; hidden < 4; hidden++) if (!(side & hidden)) lists[hidden].push(...triangle);
-      }
-      const geometry = source.clone(); geometry.clearGroups();
-      this.owned.geometries.push(geometry); mesh.geometry = geometry;
-      const ArrayType = source.attributes.position.count > 65535 ? Uint32Array : Uint16Array;
-      const indices = lists.map(list => new ArrayType(list));
-      const index = new T.BufferAttribute(new ArrayType(lists[0].length), 1).setUsage(T.DynamicDrawUsage);
-      index.array.set(indices[3]); geometry.setIndex(index); geometry.setDrawRange(0, indices[3].length);
-      this.handSkin.push({ mesh, indices });
+  /** The merged Body mesh's index with its Body_2 section swapped per glove state. The GLB's open
+   * hand skin pokes out of the articulated glove, so the triangles under each glove are
+   * dropped from the draw by index variants (one list per glove state) — no shader patches,
+   * no shared-template edits, no extra draw calls. `vbase` is Body_2's vertex offset in the
+   * merged geometry (the Body_1 vertex count), used to rebase the variants into merged-index space. */
+  private coverHandSkin(rigMesh: T.SkinnedMesh, body2: T.SkinnedMesh, vbase: number): { mesh: T.SkinnedMesh; start: number; count: number; variants: (Uint16Array | Uint32Array)[]; base: Uint16Array | Uint32Array } | null {
+    const group = rigMesh.geometry.groups.find(g => g.materialIndex === 1);
+    if (!group) return null;
+    const source = body2.geometry, ids = source.attributes.skinIndex, weights = source.attributes.skinWeight;
+    const sides = body2.skeleton.bones.map(b => {
+      let p: T.Object3D | null = b;
+      while (p) { if (p.name === 'HandL') return 1; if (p.name === 'HandR') return 2; p = p.parent; }
+      return 0;
     });
+    const mask = (vertex: number) => {
+      const sums = [0, 0, 0];
+      for (let j = 0; j < 4; j++) sums[sides[ids.getComponent(vertex, j)]] += weights.getComponent(vertex, j);
+      return (sums[1] > .25 ? 1 : 0) | (sums[2] > .25 ? 2 : 0);
+    };
+    const lists: number[][] = [[], [], [], []], count = source.index?.count ?? source.attributes.position.count;
+    for (let i = 0; i < count; i += 3) {
+      const triangle = [0, 1, 2].map(j => source.index ? source.index.getX(i + j) : i + j);
+      const side = triangle.reduce((m, v) => m | mask(v), 0);
+      for (let hidden = 0; hidden < 4; hidden++) if (!(side & hidden)) lists[hidden].push(...triangle.map(v => v + vbase));
+    }
+    const ArrayType = source.attributes.position.count > 65535 ? Uint32Array : Uint16Array;
+    const base = rigMesh.geometry.index?.array as Uint16Array | Uint32Array;
+    if (!base) return null;
+    return { mesh: rigMesh, start: group.start, count: group.count, variants: lists.map(l => new ArrayType(l) as Uint16Array | Uint32Array), base };
   }
 
   /**
@@ -570,9 +604,11 @@ export class PlayerFigure {
     }
     this.helmet.visible = !H; if (this.hair) this.hair.visible = H;
     for (const skin of this.handSkin) {
-      const indices = skin.indices[(L ? 0 : 1) | (R ? 0 : 2)], geometry = skin.mesh.geometry;
-      geometry.index!.array.set(indices); geometry.index!.needsUpdate = true;
-      geometry.setDrawRange(0, indices.length);
+      const state = (L ? 0 : 1) | (R ? 0 : 2);
+      const idx = skin.mesh.geometry.index;
+      idx!.array.set(skin.variants[state], skin.start);
+      idx!.needsUpdate = true;
+      skin.mesh.geometry.setDrawRange(0, skin.start + skin.variants[state].length + (skin.base.length - skin.start - skin.count));
     }
     this.bareNow = { L, R, helmet: H };
   }

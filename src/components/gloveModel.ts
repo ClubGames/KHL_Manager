@@ -1,6 +1,7 @@
 import * as T from 'three';
 import { gloveBox, gloveDigits } from './gloveFingers';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { mergeMeshes } from './meshMerge';
 
 export type SkaterGlove = {
   root: T.Group;
@@ -37,9 +38,17 @@ export function buildSkaterGlove(side: 'L' | 'R', glove: T.Material, cuff: T.Mat
     ]),
   ]), glove);
   contact.name = 'grip-contact'; contact.position.set(s * .1, 0, .01);
-  root.add(contact); // Kept first for existing grip/clearance diagnostics.
   const sleeve = new T.Mesh(own(gloveBox(.08, .13, .14)), cuff);
-  sleeve.name = 'glove-cuff'; sleeve.position.set(s * -.02, 0, .01); root.add(sleeve);
+  sleeve.name = 'glove-cuff'; sleeve.position.set(s * -.02, 0, .01);
+  // the glove's static parts (the grip channel and the cuff) draw as one merged mesh —
+  // the articulated thumb/fingers stay separate (they close on the stick per frame).
+  // The contact mesh stays in the tree (invisible) as the digit solver's landmark.
+  const staticParts = mergeMeshes([contact, sleeve]);
+  staticParts.name = 'grip-contact';
+  root.remove(contact, sleeve);
+  root.add(staticParts);
+  contact.visible = false;
+  root.add(contact);
 
   const thumb = new T.Group(); thumb.name = 'glove-thumb';
   thumb.position.copy(contact.position).add(new T.Vector3(s * -.06, .005, .045));
