@@ -1,5 +1,6 @@
 import * as T from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { mergeMeshes } from './meshMerge';
 
 /**
  * Hockey kit volume for the base body, and the helmets.
@@ -278,11 +279,15 @@ export function buildHelmet(kit: GearKit, own: { geometries: T.BufferGeometry[];
     mask: kit.goalie ? mat(new T.MeshPhysicalMaterial({ color: paint ? '#ffffff' : kit.helmet, map: paint, roughness: .3, clearcoat: .8, clearcoatRoughness: .15, side: T.DoubleSide })) : undefined,
     guard: kit.goalie ? mat(new T.MeshPhysicalMaterial({ color: '#dfe7ee', roughness: .1, transparent: true, opacity: .55, side: T.DoubleSide, depthWrite: false })) : undefined,
   };
+  const parts: T.Mesh[] = [];
   for (const part of helmetParts(!!kit.goalie)) {
     const m = materials[part.role];
     if (!m) continue;
-    const mesh = new T.Mesh(part.geometry, m); mesh.castShadow = part.cast; group.add(mesh);
+    const mesh = new T.Mesh(part.geometry, m); mesh.castShadow = part.cast; parts.push(mesh);
   }
+  // the helmet's parts are static: they draw as one merged mesh (a material group each)
+  const helmet = parts.length === 1 ? parts[0] : mergeMeshes(parts, parts.some(p => p.castShadow), false);
+  group.add(helmet);
   return group;
 }
 
